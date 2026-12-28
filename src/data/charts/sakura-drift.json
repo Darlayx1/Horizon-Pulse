@@ -1,0 +1,4184 @@
+{
+  "id": "sakura-drift",
+  "title": "Sakura Drift",
+  "artist": "Kaze Collective",
+  "genre": "City-Pop Funk",
+  "bpm": 126,
+  "offsetMs": 0,
+  "durationMs": 110994,
+  "biome": "sakura-breeze",
+  "cover": "./covers/sakura-drift.jpg",
+  "audioUrl": "./audio/sakura-drift.mp3",
+  "previewStartMs": 38400,
+  "charts": {
+    "normal": {
+      "id": "sakura-drift-normal",
+      "songId": "sakura-drift",
+      "title": "Sakura Drift",
+      "artist": "Kaze Collective",
+      "difficulty": "Normal",
+      "level": 4,
+      "bpm": 126,
+      "offsetMs": 0,
+      "durationMs": 110994,
+      "biome": "sakura-breeze",
+      "cover": "./covers/sakura-drift.jpg",
+      "audioUrl": "./audio/sakura-drift.mp3",
+      "totalJudgments": 336,
+      "notes": [
+        {
+          "id": "n1",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 1071
+        },
+        {
+          "id": "n2",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 1429
+        },
+        {
+          "id": "n3",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 1905
+        },
+        {
+          "id": "n4",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 2143
+        },
+        {
+          "id": "n5",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 2381,
+          "endTimeMs": 2976
+        },
+        {
+          "id": "n6",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 3095
+        },
+        {
+          "id": "n7",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 3333
+        },
+        {
+          "id": "n8",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 3810
+        },
+        {
+          "id": "n9",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 4048
+        },
+        {
+          "id": "n10",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 4286
+        },
+        {
+          "id": "n11",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 4524
+        },
+        {
+          "id": "n12",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 4762,
+          "endTimeMs": 5476,
+          "points": [
+            {
+              "timeMs": 4762,
+              "lane": 2
+            },
+            {
+              "timeMs": 5476,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n13",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 5714
+        },
+        {
+          "id": "n14",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 5952
+        },
+        {
+          "id": "n15",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 6190
+        },
+        {
+          "id": "n16",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 6429
+        },
+        {
+          "id": "n17",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 6667,
+          "endTimeMs": 7381
+        },
+        {
+          "id": "n18",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 7619
+        },
+        {
+          "id": "n19",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 7857
+        },
+        {
+          "id": "n20",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 8095
+        },
+        {
+          "id": "n21",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 8452
+        },
+        {
+          "id": "n22",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 8810
+        },
+        {
+          "id": "n23",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 9524
+        },
+        {
+          "id": "n24",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 9762
+        },
+        {
+          "id": "n25",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 10000
+        },
+        {
+          "id": "n26",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 10238
+        },
+        {
+          "id": "n27",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 10476,
+          "endTimeMs": 11190
+        },
+        {
+          "id": "n28",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 11429
+        },
+        {
+          "id": "n29",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 11667
+        },
+        {
+          "id": "n30",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 11905
+        },
+        {
+          "id": "n31",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 12143
+        },
+        {
+          "id": "n32",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 12381
+        },
+        {
+          "id": "n33",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 13095
+        },
+        {
+          "id": "n34",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 13333
+        },
+        {
+          "id": "n35",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 13333
+        },
+        {
+          "id": "n36",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 13690
+        },
+        {
+          "id": "n37",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 14048
+        },
+        {
+          "id": "n38",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 14762
+        },
+        {
+          "id": "n39",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 15000
+        },
+        {
+          "id": "n40",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 15238
+        },
+        {
+          "id": "n41",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 15476
+        },
+        {
+          "id": "n42",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 15714
+        },
+        {
+          "id": "n43",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 15952
+        },
+        {
+          "id": "n44",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 16190
+        },
+        {
+          "id": "n45",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 16905
+        },
+        {
+          "id": "n46",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 17143
+        },
+        {
+          "id": "n47",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 17500
+        },
+        {
+          "id": "n48",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 17857
+        },
+        {
+          "id": "n49",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 18571
+        },
+        {
+          "id": "n50",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 18810
+        },
+        {
+          "id": "n51",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 19048
+        },
+        {
+          "id": "n52",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 19286
+        },
+        {
+          "id": "n53",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 19524,
+          "endTimeMs": 20000,
+          "points": [
+            {
+              "timeMs": 19524,
+              "lane": 2
+            },
+            {
+              "timeMs": 20000,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n54",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 20238
+        },
+        {
+          "id": "n55",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 20476
+        },
+        {
+          "id": "n56",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 20952
+        },
+        {
+          "id": "n57",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 21190
+        },
+        {
+          "id": "n58",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 21429
+        },
+        {
+          "id": "n59",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 21667
+        },
+        {
+          "id": "n60",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 21905,
+          "endTimeMs": 22619
+        },
+        {
+          "id": "n62",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 22857
+        },
+        {
+          "id": "n61",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 22857
+        },
+        {
+          "id": "n63",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 23095
+        },
+        {
+          "id": "n64",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 23333
+        },
+        {
+          "id": "n65",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 23571
+        },
+        {
+          "id": "n66",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 23810
+        },
+        {
+          "id": "n67",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 24524
+        },
+        {
+          "id": "n68",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 24762
+        },
+        {
+          "id": "n69",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 25000
+        },
+        {
+          "id": "n70",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 25238
+        },
+        {
+          "id": "n71",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 25476
+        },
+        {
+          "id": "n72",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 25714,
+          "endTimeMs": 26429
+        },
+        {
+          "id": "n73",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 26667
+        },
+        {
+          "id": "n74",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 26905
+        },
+        {
+          "id": "n75",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 27143
+        },
+        {
+          "id": "n76",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 27500
+        },
+        {
+          "id": "n77",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 27857
+        },
+        {
+          "id": "n78",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 28571
+        },
+        {
+          "id": "n79",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 28810
+        },
+        {
+          "id": "n80",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 29048
+        },
+        {
+          "id": "n81",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 29286
+        },
+        {
+          "id": "n82",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 29524,
+          "endTimeMs": 30238,
+          "points": [
+            {
+              "timeMs": 29524,
+              "lane": 3
+            },
+            {
+              "timeMs": 30238,
+              "lane": 2
+            }
+          ]
+        },
+        {
+          "id": "n83",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 30476
+        },
+        {
+          "id": "n84",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 30714
+        },
+        {
+          "id": "n85",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 30952
+        },
+        {
+          "id": "n86",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 31190
+        },
+        {
+          "id": "n87",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 31429
+        },
+        {
+          "id": "n88",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 32143
+        },
+        {
+          "id": "n89",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 32381
+        },
+        {
+          "id": "n90",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 32619
+        },
+        {
+          "id": "n91",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 32857,
+          "endTimeMs": 33452
+        },
+        {
+          "id": "n92",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 33571
+        },
+        {
+          "id": "n93",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 33810
+        },
+        {
+          "id": "n95",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 34286
+        },
+        {
+          "id": "n94",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 34286
+        },
+        {
+          "id": "n96",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 34524
+        },
+        {
+          "id": "n97",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 34762
+        },
+        {
+          "id": "n98",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 35000
+        },
+        {
+          "id": "n99",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 35238
+        },
+        {
+          "id": "n100",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 35714
+        },
+        {
+          "id": "n101",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 36190
+        },
+        {
+          "id": "n102",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 36429
+        },
+        {
+          "id": "n103",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 36667
+        },
+        {
+          "id": "n104",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 36905
+        },
+        {
+          "id": "n105",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 37143,
+          "endTimeMs": 37857,
+          "points": [
+            {
+              "timeMs": 37143,
+              "lane": 3
+            },
+            {
+              "timeMs": 37857,
+              "lane": 2
+            }
+          ]
+        },
+        {
+          "id": "n106",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 38095
+        },
+        {
+          "id": "n107",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 38095
+        },
+        {
+          "id": "n108",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 38333
+        },
+        {
+          "id": "n109",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 38571
+        },
+        {
+          "id": "n110",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 38810
+        },
+        {
+          "id": "n111",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 39048
+        },
+        {
+          "id": "n112",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 39405
+        },
+        {
+          "id": "n113",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 39762
+        },
+        {
+          "id": "n114",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 40000
+        },
+        {
+          "id": "n115",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 40357
+        },
+        {
+          "id": "n116",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 40595
+        },
+        {
+          "id": "n117",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 40952
+        },
+        {
+          "id": "n118",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 41190
+        },
+        {
+          "id": "n119",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 41429
+        },
+        {
+          "id": "n121",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 41905
+        },
+        {
+          "id": "n120",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 41905
+        },
+        {
+          "id": "n122",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 42143
+        },
+        {
+          "id": "n123",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 42381
+        },
+        {
+          "id": "n124",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 42619
+        },
+        {
+          "id": "n125",
+          "type": "slide",
+          "lane": 0,
+          "timeMs": 42857,
+          "endTimeMs": 43452,
+          "points": [
+            {
+              "timeMs": 42857,
+              "lane": 0
+            },
+            {
+              "timeMs": 43452,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n126",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 43571
+        },
+        {
+          "id": "n127",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 43810
+        },
+        {
+          "id": "n128",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 44048
+        },
+        {
+          "id": "n129",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 44286,
+          "endTimeMs": 44881
+        },
+        {
+          "id": "n130",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 45000
+        },
+        {
+          "id": "n131",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 45238
+        },
+        {
+          "id": "n132",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 45714
+        },
+        {
+          "id": "n133",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 45714
+        },
+        {
+          "id": "n134",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 45952
+        },
+        {
+          "id": "n135",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 46190
+        },
+        {
+          "id": "n136",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 46429
+        },
+        {
+          "id": "n137",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 46667
+        },
+        {
+          "id": "n138",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 47024
+        },
+        {
+          "id": "n139",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 47381
+        },
+        {
+          "id": "n140",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 47619
+        },
+        {
+          "id": "n141",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 47857
+        },
+        {
+          "id": "n142",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 48095
+        },
+        {
+          "id": "n143",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 48333
+        },
+        {
+          "id": "n144",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 48571,
+          "endTimeMs": 49286,
+          "points": [
+            {
+              "timeMs": 48571,
+              "lane": 3
+            },
+            {
+              "timeMs": 49286,
+              "lane": 2
+            }
+          ]
+        },
+        {
+          "id": "n146",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 49524
+        },
+        {
+          "id": "n145",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 49524
+        },
+        {
+          "id": "n147",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 49881
+        },
+        {
+          "id": "n148",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 50119
+        },
+        {
+          "id": "n149",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 50476
+        },
+        {
+          "id": "n150",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 50714
+        },
+        {
+          "id": "n151",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 50952
+        },
+        {
+          "id": "n152",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 51429
+        },
+        {
+          "id": "n153",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 51667
+        },
+        {
+          "id": "n154",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 51905
+        },
+        {
+          "id": "n155",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 52143
+        },
+        {
+          "id": "n156",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 52381,
+          "endTimeMs": 53095
+        },
+        {
+          "id": "n157",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 53333
+        },
+        {
+          "id": "n158",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 53571
+        },
+        {
+          "id": "n159",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 53810
+        },
+        {
+          "id": "n160",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 54048
+        },
+        {
+          "id": "n161",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 54286
+        },
+        {
+          "id": "n162",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 54643
+        },
+        {
+          "id": "n163",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 55000
+        },
+        {
+          "id": "n164",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 55238
+        },
+        {
+          "id": "n165",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 55476
+        },
+        {
+          "id": "n166",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 55714,
+          "endTimeMs": 56190
+        },
+        {
+          "id": "n167",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 56429
+        },
+        {
+          "id": "n168",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 56667
+        },
+        {
+          "id": "n169",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 57143
+        },
+        {
+          "id": "n170",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 57500
+        },
+        {
+          "id": "n171",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 57738
+        },
+        {
+          "id": "n172",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 58095,
+          "endTimeMs": 58810,
+          "points": [
+            {
+              "timeMs": 58095,
+              "lane": 2
+            },
+            {
+              "timeMs": 58810,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n173",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 59048
+        },
+        {
+          "id": "n174",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 59286
+        },
+        {
+          "id": "n175",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 59524
+        },
+        {
+          "id": "n176",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 59762
+        },
+        {
+          "id": "n177",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 60000,
+          "endTimeMs": 60714
+        },
+        {
+          "id": "n178",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 60952
+        },
+        {
+          "id": "n179",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 61190
+        },
+        {
+          "id": "n180",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 61429
+        },
+        {
+          "id": "n181",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 61667
+        },
+        {
+          "id": "n182",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 61905
+        },
+        {
+          "id": "n183",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 62143
+        },
+        {
+          "id": "n184",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 62381
+        },
+        {
+          "id": "n185",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 62857
+        },
+        {
+          "id": "n186",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 63095
+        },
+        {
+          "id": "n188",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 63333
+        },
+        {
+          "id": "n187",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 63333
+        },
+        {
+          "id": "n189",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 64048
+        },
+        {
+          "id": "n190",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 64286
+        },
+        {
+          "id": "n191",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 64762
+        },
+        {
+          "id": "n192",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 65000
+        },
+        {
+          "id": "n193",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 65238
+        },
+        {
+          "id": "n194",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 65595
+        },
+        {
+          "id": "n195",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 65952
+        },
+        {
+          "id": "n196",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 66667
+        },
+        {
+          "id": "n197",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 66905
+        },
+        {
+          "id": "n198",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 67143,
+          "endTimeMs": 67619
+        },
+        {
+          "id": "n199",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 67857
+        },
+        {
+          "id": "n200",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 68095
+        },
+        {
+          "id": "n201",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 68571
+        },
+        {
+          "id": "n202",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 69048
+        },
+        {
+          "id": "n203",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 69286
+        },
+        {
+          "id": "n204",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 69524,
+          "endTimeMs": 70119,
+          "points": [
+            {
+              "timeMs": 69524,
+              "lane": 2
+            },
+            {
+              "timeMs": 70119,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n205",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 70238
+        },
+        {
+          "id": "n206",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 70476
+        },
+        {
+          "id": "n207",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 70952
+        },
+        {
+          "id": "n208",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 71190
+        },
+        {
+          "id": "n209",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 71429,
+          "endTimeMs": 72143,
+          "points": [
+            {
+              "timeMs": 71429,
+              "lane": 2
+            },
+            {
+              "timeMs": 72143,
+              "lane": 3
+            }
+          ]
+        },
+        {
+          "id": "n211",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 72381
+        },
+        {
+          "id": "n210",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 72381
+        },
+        {
+          "id": "n212",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 72857
+        },
+        {
+          "id": "n213",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 73095
+        },
+        {
+          "id": "n214",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 73333
+        },
+        {
+          "id": "n215",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 73810
+        },
+        {
+          "id": "n216",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 74286,
+          "endTimeMs": 74881
+        },
+        {
+          "id": "n217",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 75000
+        },
+        {
+          "id": "n218",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 75238
+        },
+        {
+          "id": "n219",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 75714
+        },
+        {
+          "id": "n220",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 76190
+        },
+        {
+          "id": "n221",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 76429
+        },
+        {
+          "id": "n222",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 76667,
+          "endTimeMs": 77262,
+          "points": [
+            {
+              "timeMs": 76667,
+              "lane": 3
+            },
+            {
+              "timeMs": 77262,
+              "lane": 2
+            }
+          ]
+        },
+        {
+          "id": "n223",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 77381
+        },
+        {
+          "id": "n224",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 77619
+        },
+        {
+          "id": "n225",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 78095
+        },
+        {
+          "id": "n226",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 78333
+        },
+        {
+          "id": "n227",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 78571,
+          "endTimeMs": 79286,
+          "points": [
+            {
+              "timeMs": 78571,
+              "lane": 3
+            },
+            {
+              "timeMs": 79286,
+              "lane": 2
+            }
+          ]
+        },
+        {
+          "id": "n228",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 79524
+        },
+        {
+          "id": "n229",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 79762
+        },
+        {
+          "id": "n230",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 80000
+        },
+        {
+          "id": "n231",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 80357
+        },
+        {
+          "id": "n232",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 80595
+        },
+        {
+          "id": "n233",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 80952
+        },
+        {
+          "id": "n234",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 81429
+        },
+        {
+          "id": "n235",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 81905
+        },
+        {
+          "id": "n236",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 81905
+        },
+        {
+          "id": "n237",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 82143
+        },
+        {
+          "id": "n238",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 82381
+        },
+        {
+          "id": "n239",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 82619
+        },
+        {
+          "id": "n240",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 82857,
+          "endTimeMs": 83690
+        },
+        {
+          "id": "n241",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 83810
+        },
+        {
+          "id": "n242",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 84048
+        },
+        {
+          "id": "n243",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 84286
+        },
+        {
+          "id": "n244",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 84524
+        },
+        {
+          "id": "n245",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 84762
+        },
+        {
+          "id": "n246",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 85119
+        },
+        {
+          "id": "n247",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 85476
+        },
+        {
+          "id": "n249",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 85714
+        },
+        {
+          "id": "n248",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 85714
+        },
+        {
+          "id": "n250",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 86071
+        },
+        {
+          "id": "n251",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 86310
+        },
+        {
+          "id": "n252",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 86667
+        },
+        {
+          "id": "n253",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 86905
+        },
+        {
+          "id": "n254",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 87143
+        },
+        {
+          "id": "n255",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 87619
+        },
+        {
+          "id": "n256",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 87857
+        },
+        {
+          "id": "n257",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 88095
+        },
+        {
+          "id": "n258",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 88333
+        },
+        {
+          "id": "n259",
+          "type": "slide",
+          "lane": 1,
+          "timeMs": 88571,
+          "endTimeMs": 89167,
+          "points": [
+            {
+              "timeMs": 88571,
+              "lane": 1
+            },
+            {
+              "timeMs": 89167,
+              "lane": 2
+            }
+          ]
+        },
+        {
+          "id": "n260",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 89286
+        },
+        {
+          "id": "n261",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 89524
+        },
+        {
+          "id": "n262",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 89762
+        },
+        {
+          "id": "n263",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 90000,
+          "endTimeMs": 90595
+        },
+        {
+          "id": "n264",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 90714
+        },
+        {
+          "id": "n265",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 90952
+        },
+        {
+          "id": "n266",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 91429
+        },
+        {
+          "id": "n267",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 91429
+        },
+        {
+          "id": "n268",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 91667
+        },
+        {
+          "id": "n269",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 91905
+        },
+        {
+          "id": "n270",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 92143
+        },
+        {
+          "id": "n271",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 92381
+        },
+        {
+          "id": "n272",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 92738
+        },
+        {
+          "id": "n273",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 93095
+        },
+        {
+          "id": "n274",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 93333
+        },
+        {
+          "id": "n275",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 93571
+        },
+        {
+          "id": "n276",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 93810
+        },
+        {
+          "id": "n277",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 94048
+        },
+        {
+          "id": "n278",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 94286,
+          "endTimeMs": 95000,
+          "points": [
+            {
+              "timeMs": 94286,
+              "lane": 3
+            },
+            {
+              "timeMs": 95000,
+              "lane": 2
+            }
+          ]
+        },
+        {
+          "id": "n280",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 95238
+        },
+        {
+          "id": "n279",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 95238
+        },
+        {
+          "id": "n281",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 95595
+        },
+        {
+          "id": "n282",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 95833
+        },
+        {
+          "id": "n283",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 96190
+        },
+        {
+          "id": "n284",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 96429
+        },
+        {
+          "id": "n285",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 96667
+        },
+        {
+          "id": "n286",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 97143
+        },
+        {
+          "id": "n287",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 97381
+        },
+        {
+          "id": "n288",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 97619
+        },
+        {
+          "id": "n289",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 97857
+        },
+        {
+          "id": "n290",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 98095,
+          "endTimeMs": 98810
+        },
+        {
+          "id": "n291",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 99048
+        },
+        {
+          "id": "n292",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 99286
+        },
+        {
+          "id": "n293",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 99524
+        },
+        {
+          "id": "n294",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 99762
+        },
+        {
+          "id": "n295",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 100000,
+          "endTimeMs": 100714
+        },
+        {
+          "id": "n296",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 100952
+        },
+        {
+          "id": "n297",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 101190
+        },
+        {
+          "id": "n298",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 101429,
+          "endTimeMs": 102024
+        },
+        {
+          "id": "n299",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 102143
+        },
+        {
+          "id": "n300",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 102381
+        },
+        {
+          "id": "n301",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 102857
+        },
+        {
+          "id": "n302",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 103095
+        },
+        {
+          "id": "n303",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 103333,
+          "endTimeMs": 104048,
+          "points": [
+            {
+              "timeMs": 103333,
+              "lane": 3
+            },
+            {
+              "timeMs": 104048,
+              "lane": 2
+            }
+          ]
+        },
+        {
+          "id": "n304",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 104762,
+          "endTimeMs": 106190
+        }
+      ]
+    },
+    "hard": {
+      "id": "sakura-drift-hard",
+      "songId": "sakura-drift",
+      "title": "Sakura Drift",
+      "artist": "Kaze Collective",
+      "difficulty": "Hard",
+      "level": 7,
+      "bpm": 126,
+      "offsetMs": 0,
+      "durationMs": 110994,
+      "biome": "sakura-breeze",
+      "cover": "./covers/sakura-drift.jpg",
+      "audioUrl": "./audio/sakura-drift.mp3",
+      "totalJudgments": 386,
+      "notes": [
+        {
+          "id": "n1",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 1071
+        },
+        {
+          "id": "n2",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 1429,
+          "endTimeMs": 1786
+        },
+        {
+          "id": "n3",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 1905
+        },
+        {
+          "id": "n4",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 2143
+        },
+        {
+          "id": "n5",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 2381,
+          "endTimeMs": 2976
+        },
+        {
+          "id": "n6",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 3095
+        },
+        {
+          "id": "n7",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 3333,
+          "endTimeMs": 3690
+        },
+        {
+          "id": "n8",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 3810
+        },
+        {
+          "id": "n9",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 4048
+        },
+        {
+          "id": "n10",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 4286
+        },
+        {
+          "id": "n11",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 4524
+        },
+        {
+          "id": "n12",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 4762,
+          "endTimeMs": 5476,
+          "points": [
+            {
+              "timeMs": 4762,
+              "lane": 2
+            },
+            {
+              "timeMs": 5476,
+              "lane": 0
+            }
+          ]
+        },
+        {
+          "id": "n13",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 5714
+        },
+        {
+          "id": "n14",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 5952
+        },
+        {
+          "id": "n15",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 6190
+        },
+        {
+          "id": "n16",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 6429
+        },
+        {
+          "id": "n17",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 6667,
+          "endTimeMs": 7381
+        },
+        {
+          "id": "n18",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 7619
+        },
+        {
+          "id": "n19",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 7857
+        },
+        {
+          "id": "n20",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 8095
+        },
+        {
+          "id": "n21",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 8452
+        },
+        {
+          "id": "n22",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 8810,
+          "endTimeMs": 9286
+        },
+        {
+          "id": "n23",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 9524
+        },
+        {
+          "id": "n24",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 9762
+        },
+        {
+          "id": "n25",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 10000
+        },
+        {
+          "id": "n26",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 10238
+        },
+        {
+          "id": "n27",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 10476,
+          "endTimeMs": 11190
+        },
+        {
+          "id": "n28",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 11429
+        },
+        {
+          "id": "n29",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 11667
+        },
+        {
+          "id": "n30",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 11905
+        },
+        {
+          "id": "n31",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 12143
+        },
+        {
+          "id": "n32",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 12381,
+          "endTimeMs": 12857
+        },
+        {
+          "id": "n33",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 13095
+        },
+        {
+          "id": "n34",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 13333
+        },
+        {
+          "id": "n35",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 13333
+        },
+        {
+          "id": "n36",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 13690
+        },
+        {
+          "id": "n37",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 14048,
+          "endTimeMs": 14524
+        },
+        {
+          "id": "n38",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 14762
+        },
+        {
+          "id": "n39",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 15000
+        },
+        {
+          "id": "n40",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 15238
+        },
+        {
+          "id": "n41",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 15476
+        },
+        {
+          "id": "n42",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 15714
+        },
+        {
+          "id": "n43",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 15952
+        },
+        {
+          "id": "n44",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 16190,
+          "endTimeMs": 16667
+        },
+        {
+          "id": "n45",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 16905
+        },
+        {
+          "id": "n46",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 17143
+        },
+        {
+          "id": "n47",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 17500
+        },
+        {
+          "id": "n48",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 17857,
+          "endTimeMs": 18333
+        },
+        {
+          "id": "n49",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 18571
+        },
+        {
+          "id": "n50",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 18810
+        },
+        {
+          "id": "n51",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 19048
+        },
+        {
+          "id": "n52",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 19286
+        },
+        {
+          "id": "n53",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 19524,
+          "endTimeMs": 20000,
+          "points": [
+            {
+              "timeMs": 19524,
+              "lane": 2
+            },
+            {
+              "timeMs": 20000,
+              "lane": 0
+            }
+          ]
+        },
+        {
+          "id": "n54",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 20238
+        },
+        {
+          "id": "n55",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 20476,
+          "endTimeMs": 20833
+        },
+        {
+          "id": "n56",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 20952
+        },
+        {
+          "id": "n57",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 21190
+        },
+        {
+          "id": "n58",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 21429
+        },
+        {
+          "id": "n59",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 21667
+        },
+        {
+          "id": "n60",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 21905,
+          "endTimeMs": 22619
+        },
+        {
+          "id": "n62",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 22857
+        },
+        {
+          "id": "n61",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 22857
+        },
+        {
+          "id": "n63",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 23095
+        },
+        {
+          "id": "n64",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 23333
+        },
+        {
+          "id": "n65",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 23571
+        },
+        {
+          "id": "n66",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 23810,
+          "endTimeMs": 24286
+        },
+        {
+          "id": "n67",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 24524
+        },
+        {
+          "id": "n68",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 24762
+        },
+        {
+          "id": "n69",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 25000
+        },
+        {
+          "id": "n70",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 25238
+        },
+        {
+          "id": "n71",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 25476
+        },
+        {
+          "id": "n72",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 25714,
+          "endTimeMs": 26429
+        },
+        {
+          "id": "n73",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 26667
+        },
+        {
+          "id": "n74",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 26905
+        },
+        {
+          "id": "n75",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 27143
+        },
+        {
+          "id": "n76",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 27500
+        },
+        {
+          "id": "n77",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 27857,
+          "endTimeMs": 28333
+        },
+        {
+          "id": "n78",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 28571
+        },
+        {
+          "id": "n79",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 28810
+        },
+        {
+          "id": "n80",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 29048
+        },
+        {
+          "id": "n81",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 29286
+        },
+        {
+          "id": "n82",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 29524,
+          "endTimeMs": 30238,
+          "points": [
+            {
+              "timeMs": 29524,
+              "lane": 3
+            },
+            {
+              "timeMs": 30238,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n83",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 30476
+        },
+        {
+          "id": "n84",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 30714
+        },
+        {
+          "id": "n85",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 30952
+        },
+        {
+          "id": "n86",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 31190
+        },
+        {
+          "id": "n87",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 31429,
+          "endTimeMs": 31905
+        },
+        {
+          "id": "n88",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 32143
+        },
+        {
+          "id": "n89",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 32381
+        },
+        {
+          "id": "n90",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 32619
+        },
+        {
+          "id": "n91",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 32857,
+          "endTimeMs": 33452
+        },
+        {
+          "id": "n92",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 33571
+        },
+        {
+          "id": "n93",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 33810,
+          "endTimeMs": 34167
+        },
+        {
+          "id": "n95",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 34286
+        },
+        {
+          "id": "n94",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 34286
+        },
+        {
+          "id": "n96",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 34524
+        },
+        {
+          "id": "n97",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 34762
+        },
+        {
+          "id": "n98",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 35000
+        },
+        {
+          "id": "n99",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 35238,
+          "endTimeMs": 35595
+        },
+        {
+          "id": "n100",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 35714,
+          "endTimeMs": 36071
+        },
+        {
+          "id": "n101",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 36190
+        },
+        {
+          "id": "n102",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 36429
+        },
+        {
+          "id": "n103",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 36667
+        },
+        {
+          "id": "n104",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 36905
+        },
+        {
+          "id": "n105",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 37143,
+          "endTimeMs": 37857,
+          "points": [
+            {
+              "timeMs": 37143,
+              "lane": 3
+            },
+            {
+              "timeMs": 37857,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n106",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 38095
+        },
+        {
+          "id": "n107",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 38095
+        },
+        {
+          "id": "n108",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 38333
+        },
+        {
+          "id": "n109",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 38571
+        },
+        {
+          "id": "n110",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 38810
+        },
+        {
+          "id": "n111",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 39048
+        },
+        {
+          "id": "n112",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 39405
+        },
+        {
+          "id": "n113",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 39762
+        },
+        {
+          "id": "n115",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 40000
+        },
+        {
+          "id": "n114",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 40000
+        },
+        {
+          "id": "n116",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 40357
+        },
+        {
+          "id": "n117",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 40595
+        },
+        {
+          "id": "n118",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 40952
+        },
+        {
+          "id": "n119",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 41190
+        },
+        {
+          "id": "n120",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 41429,
+          "endTimeMs": 41786
+        },
+        {
+          "id": "n122",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 41905
+        },
+        {
+          "id": "n121",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 41905
+        },
+        {
+          "id": "n123",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 42143
+        },
+        {
+          "id": "n124",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 42381
+        },
+        {
+          "id": "n125",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 42619
+        },
+        {
+          "id": "n126",
+          "type": "slide",
+          "lane": 0,
+          "timeMs": 42857,
+          "endTimeMs": 43452,
+          "points": [
+            {
+              "timeMs": 42857,
+              "lane": 0
+            },
+            {
+              "timeMs": 43452,
+              "lane": 2
+            }
+          ]
+        },
+        {
+          "id": "n127",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 43571
+        },
+        {
+          "id": "n129",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 43810
+        },
+        {
+          "id": "n128",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 43810
+        },
+        {
+          "id": "n130",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 44048
+        },
+        {
+          "id": "n131",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 44286,
+          "endTimeMs": 44881
+        },
+        {
+          "id": "n132",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 45000
+        },
+        {
+          "id": "n133",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 45238,
+          "endTimeMs": 45595
+        },
+        {
+          "id": "n134",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 45714
+        },
+        {
+          "id": "n135",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 45714
+        },
+        {
+          "id": "n136",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 45952
+        },
+        {
+          "id": "n137",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 46190
+        },
+        {
+          "id": "n138",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 46429
+        },
+        {
+          "id": "n139",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 46667
+        },
+        {
+          "id": "n140",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 47024
+        },
+        {
+          "id": "n141",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 47381
+        },
+        {
+          "id": "n142",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 47619
+        },
+        {
+          "id": "n143",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 47619
+        },
+        {
+          "id": "n144",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 47857
+        },
+        {
+          "id": "n145",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 48095
+        },
+        {
+          "id": "n146",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 48333
+        },
+        {
+          "id": "n147",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 48571,
+          "endTimeMs": 49286,
+          "points": [
+            {
+              "timeMs": 48571,
+              "lane": 3
+            },
+            {
+              "timeMs": 49286,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n149",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 49524
+        },
+        {
+          "id": "n148",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 49524
+        },
+        {
+          "id": "n150",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 49881
+        },
+        {
+          "id": "n151",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 50119
+        },
+        {
+          "id": "n152",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 50476
+        },
+        {
+          "id": "n153",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 50714
+        },
+        {
+          "id": "n154",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 50952,
+          "endTimeMs": 51310
+        },
+        {
+          "id": "n156",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 51429
+        },
+        {
+          "id": "n155",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 51429
+        },
+        {
+          "id": "n157",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 51667
+        },
+        {
+          "id": "n158",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 51905
+        },
+        {
+          "id": "n159",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 52143
+        },
+        {
+          "id": "n160",
+          "type": "slide",
+          "lane": 0,
+          "timeMs": 52381,
+          "endTimeMs": 53095,
+          "points": [
+            {
+              "timeMs": 52381,
+              "lane": 0
+            },
+            {
+              "timeMs": 53095,
+              "lane": 2
+            }
+          ]
+        },
+        {
+          "id": "n161",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 53333
+        },
+        {
+          "id": "n162",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 53571
+        },
+        {
+          "id": "n163",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 53810
+        },
+        {
+          "id": "n164",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 54048
+        },
+        {
+          "id": "n165",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 54286
+        },
+        {
+          "id": "n166",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 54643
+        },
+        {
+          "id": "n167",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 55000
+        },
+        {
+          "id": "n168",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 55238
+        },
+        {
+          "id": "n169",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 55476
+        },
+        {
+          "id": "n170",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 55714,
+          "endTimeMs": 56190
+        },
+        {
+          "id": "n171",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 56429
+        },
+        {
+          "id": "n172",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 56667,
+          "endTimeMs": 57024
+        },
+        {
+          "id": "n173",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 57143
+        },
+        {
+          "id": "n174",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 57500
+        },
+        {
+          "id": "n175",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 57738
+        },
+        {
+          "id": "n176",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 58095,
+          "endTimeMs": 58810,
+          "points": [
+            {
+              "timeMs": 58095,
+              "lane": 2
+            },
+            {
+              "timeMs": 58810,
+              "lane": 0
+            }
+          ]
+        },
+        {
+          "id": "n177",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 59048
+        },
+        {
+          "id": "n178",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 59286
+        },
+        {
+          "id": "n179",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 59524
+        },
+        {
+          "id": "n180",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 59762
+        },
+        {
+          "id": "n181",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 60000,
+          "endTimeMs": 60714
+        },
+        {
+          "id": "n182",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 60952
+        },
+        {
+          "id": "n183",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 61190
+        },
+        {
+          "id": "n184",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 61429
+        },
+        {
+          "id": "n185",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 61667
+        },
+        {
+          "id": "n186",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 61905
+        },
+        {
+          "id": "n187",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 62143
+        },
+        {
+          "id": "n188",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 62381,
+          "endTimeMs": 62738
+        },
+        {
+          "id": "n189",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 62857
+        },
+        {
+          "id": "n190",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 63095
+        },
+        {
+          "id": "n192",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 63333
+        },
+        {
+          "id": "n191",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 63333,
+          "endTimeMs": 63810
+        },
+        {
+          "id": "n193",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 64048
+        },
+        {
+          "id": "n194",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 64286,
+          "endTimeMs": 64643
+        },
+        {
+          "id": "n195",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 64762
+        },
+        {
+          "id": "n196",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 65000
+        },
+        {
+          "id": "n197",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 65238
+        },
+        {
+          "id": "n198",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 65595
+        },
+        {
+          "id": "n199",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 65952,
+          "endTimeMs": 66429
+        },
+        {
+          "id": "n200",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 66667
+        },
+        {
+          "id": "n201",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 66905
+        },
+        {
+          "id": "n202",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 67143,
+          "endTimeMs": 67619
+        },
+        {
+          "id": "n203",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 67857
+        },
+        {
+          "id": "n204",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 68095,
+          "endTimeMs": 68452
+        },
+        {
+          "id": "n205",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 68571,
+          "endTimeMs": 68929
+        },
+        {
+          "id": "n206",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 69048
+        },
+        {
+          "id": "n207",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 69286
+        },
+        {
+          "id": "n208",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 69524,
+          "endTimeMs": 70119,
+          "points": [
+            {
+              "timeMs": 69524,
+              "lane": 2
+            },
+            {
+              "timeMs": 70119,
+              "lane": 0
+            }
+          ]
+        },
+        {
+          "id": "n209",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 70238
+        },
+        {
+          "id": "n210",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 70476,
+          "endTimeMs": 70833
+        },
+        {
+          "id": "n211",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 70952
+        },
+        {
+          "id": "n212",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 71190
+        },
+        {
+          "id": "n213",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 71429,
+          "endTimeMs": 72143,
+          "points": [
+            {
+              "timeMs": 71429,
+              "lane": 2
+            },
+            {
+              "timeMs": 72143,
+              "lane": 0
+            }
+          ]
+        },
+        {
+          "id": "n215",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 72381
+        },
+        {
+          "id": "n214",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 72381,
+          "endTimeMs": 72738
+        },
+        {
+          "id": "n216",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 72857
+        },
+        {
+          "id": "n217",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 73095
+        },
+        {
+          "id": "n218",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 73333,
+          "endTimeMs": 73690
+        },
+        {
+          "id": "n219",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 73810,
+          "endTimeMs": 74167
+        },
+        {
+          "id": "n220",
+          "type": "slide",
+          "lane": 2,
+          "timeMs": 74286,
+          "endTimeMs": 74881,
+          "points": [
+            {
+              "timeMs": 74286,
+              "lane": 2
+            },
+            {
+              "timeMs": 74881,
+              "lane": 0
+            }
+          ]
+        },
+        {
+          "id": "n221",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 75000
+        },
+        {
+          "id": "n222",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 75238,
+          "endTimeMs": 75595
+        },
+        {
+          "id": "n223",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 75714,
+          "endTimeMs": 76071
+        },
+        {
+          "id": "n225",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 76190
+        },
+        {
+          "id": "n224",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 76190
+        },
+        {
+          "id": "n226",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 76429
+        },
+        {
+          "id": "n227",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 76667,
+          "endTimeMs": 77262
+        },
+        {
+          "id": "n228",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 77381
+        },
+        {
+          "id": "n229",
+          "type": "hold",
+          "lane": 2,
+          "timeMs": 77619,
+          "endTimeMs": 77976
+        },
+        {
+          "id": "n230",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 78095
+        },
+        {
+          "id": "n231",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 78095
+        },
+        {
+          "id": "n232",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 78333
+        },
+        {
+          "id": "n233",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 78571,
+          "endTimeMs": 79286,
+          "points": [
+            {
+              "timeMs": 78571,
+              "lane": 3
+            },
+            {
+              "timeMs": 79286,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n234",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 79524
+        },
+        {
+          "id": "n235",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 79762
+        },
+        {
+          "id": "n236",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 80000
+        },
+        {
+          "id": "n237",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 80000
+        },
+        {
+          "id": "n238",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 80357
+        },
+        {
+          "id": "n239",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 80595
+        },
+        {
+          "id": "n240",
+          "type": "hold",
+          "lane": 0,
+          "timeMs": 80952,
+          "endTimeMs": 81310
+        },
+        {
+          "id": "n241",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 81429,
+          "endTimeMs": 81786
+        },
+        {
+          "id": "n242",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 81905
+        },
+        {
+          "id": "n243",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 81905
+        },
+        {
+          "id": "n244",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 82143
+        },
+        {
+          "id": "n245",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 82381
+        },
+        {
+          "id": "n246",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 82619
+        },
+        {
+          "id": "n247",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 82857,
+          "endTimeMs": 83690,
+          "points": [
+            {
+              "timeMs": 82857,
+              "lane": 3
+            },
+            {
+              "timeMs": 83274,
+              "lane": 2
+            },
+            {
+              "timeMs": 83690,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n248",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 83810
+        },
+        {
+          "id": "n249",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 83810
+        },
+        {
+          "id": "n250",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 84048
+        },
+        {
+          "id": "n251",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 84286
+        },
+        {
+          "id": "n252",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 84524
+        },
+        {
+          "id": "n253",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 84762
+        },
+        {
+          "id": "n254",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 85119
+        },
+        {
+          "id": "n255",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 85476
+        },
+        {
+          "id": "n257",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 85714
+        },
+        {
+          "id": "n256",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 85714
+        },
+        {
+          "id": "n258",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 86071
+        },
+        {
+          "id": "n259",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 86310
+        },
+        {
+          "id": "n260",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 86667
+        },
+        {
+          "id": "n261",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 86905
+        },
+        {
+          "id": "n262",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 87143,
+          "endTimeMs": 87500
+        },
+        {
+          "id": "n264",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 87619
+        },
+        {
+          "id": "n263",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 87619
+        },
+        {
+          "id": "n265",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 87857
+        },
+        {
+          "id": "n266",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 88095
+        },
+        {
+          "id": "n267",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 88333
+        },
+        {
+          "id": "n268",
+          "type": "slide",
+          "lane": 1,
+          "timeMs": 88571,
+          "endTimeMs": 89167,
+          "points": [
+            {
+              "timeMs": 88571,
+              "lane": 1
+            },
+            {
+              "timeMs": 89167,
+              "lane": 3
+            }
+          ]
+        },
+        {
+          "id": "n269",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 89286
+        },
+        {
+          "id": "n271",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 89524
+        },
+        {
+          "id": "n270",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 89524
+        },
+        {
+          "id": "n272",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 89762
+        },
+        {
+          "id": "n273",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 90000,
+          "endTimeMs": 90595
+        },
+        {
+          "id": "n274",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 90714
+        },
+        {
+          "id": "n275",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 90952,
+          "endTimeMs": 91310
+        },
+        {
+          "id": "n276",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 91429
+        },
+        {
+          "id": "n277",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 91429
+        },
+        {
+          "id": "n278",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 91667
+        },
+        {
+          "id": "n279",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 91905
+        },
+        {
+          "id": "n280",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 92143
+        },
+        {
+          "id": "n281",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 92381
+        },
+        {
+          "id": "n282",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 92738
+        },
+        {
+          "id": "n283",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 93095
+        },
+        {
+          "id": "n285",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 93333
+        },
+        {
+          "id": "n284",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 93333
+        },
+        {
+          "id": "n286",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 93571
+        },
+        {
+          "id": "n287",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 93810
+        },
+        {
+          "id": "n288",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 94048
+        },
+        {
+          "id": "n289",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 94286,
+          "endTimeMs": 95000,
+          "points": [
+            {
+              "timeMs": 94286,
+              "lane": 3
+            },
+            {
+              "timeMs": 95000,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n291",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 95238
+        },
+        {
+          "id": "n290",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 95238
+        },
+        {
+          "id": "n292",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 95595
+        },
+        {
+          "id": "n293",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 95833
+        },
+        {
+          "id": "n294",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 96190
+        },
+        {
+          "id": "n295",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 96429
+        },
+        {
+          "id": "n296",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 96667,
+          "endTimeMs": 97024
+        },
+        {
+          "id": "n298",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 97143
+        },
+        {
+          "id": "n297",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 97143
+        },
+        {
+          "id": "n299",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 97381
+        },
+        {
+          "id": "n300",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 97619
+        },
+        {
+          "id": "n301",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 97857
+        },
+        {
+          "id": "n302",
+          "type": "slide",
+          "lane": 1,
+          "timeMs": 98095,
+          "endTimeMs": 98810,
+          "points": [
+            {
+              "timeMs": 98095,
+              "lane": 1
+            },
+            {
+              "timeMs": 98810,
+              "lane": 3
+            }
+          ]
+        },
+        {
+          "id": "n303",
+          "type": "tap",
+          "lane": 3,
+          "timeMs": 99048
+        },
+        {
+          "id": "n304",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 99286
+        },
+        {
+          "id": "n305",
+          "type": "tap",
+          "lane": 1,
+          "timeMs": 99524
+        },
+        {
+          "id": "n306",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 99762
+        },
+        {
+          "id": "n307",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 100000,
+          "endTimeMs": 100714
+        },
+        {
+          "id": "n308",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 100952
+        },
+        {
+          "id": "n309",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 101190
+        },
+        {
+          "id": "n310",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 101429,
+          "endTimeMs": 102024
+        },
+        {
+          "id": "n311",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 102143
+        },
+        {
+          "id": "n312",
+          "type": "hold",
+          "lane": 1,
+          "timeMs": 102381,
+          "endTimeMs": 102738
+        },
+        {
+          "id": "n313",
+          "type": "tap",
+          "lane": 0,
+          "timeMs": 102857
+        },
+        {
+          "id": "n314",
+          "type": "tap",
+          "lane": 2,
+          "timeMs": 103095
+        },
+        {
+          "id": "n315",
+          "type": "slide",
+          "lane": 3,
+          "timeMs": 103333,
+          "endTimeMs": 104048,
+          "points": [
+            {
+              "timeMs": 103333,
+              "lane": 3
+            },
+            {
+              "timeMs": 104048,
+              "lane": 1
+            }
+          ]
+        },
+        {
+          "id": "n316",
+          "type": "hold",
+          "lane": 3,
+          "timeMs": 104762,
+          "endTimeMs": 106190
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "horizon-pulse",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Horizon Pulse — 3D Mobile Landscape Rhythm Game & Track Editor",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "music:build": "node scripts/music/build-music.mjs"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.5"
+  }
+}

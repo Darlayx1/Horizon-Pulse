@@ -1,0 +1,46 @@
+:root {
+  /* Dynamic biome-synced tokens (overridden live by HorizonScene.applyBiome) */
+  --accent: #0d9488;
+  --accent-soft: rgba(13, 148, 136, 0.2);
+  --accent-warm: #f59e0b;
+  --glass-bg: rgba(15, 34, 52, 0.64);
+  --glass-bg-strong: rgba(12, 26, 42, 0.84);
+  --glass-border: rgba(255, 255, 255, 0.16);
+  --glass-border-hi: rgba(255, 255, 255, 0.3);
+  --surface-elevated: rgba(255, 255, 255, 0.08);
+  --surface-hover: rgba(255, 255, 255, 0.14);
+
+  --text-primary: #f8fafc;
+  --text-muted: #cbd5e1;
+  --text-subtle: #94a3b8;
+
+  /* Judgment feedback semantics */
+  --judge-perfect: #fde047;
+  --judge-great: #38bdf8;
+  --judge-bad: #fb923c;
+  --judge-miss: #fb7185;
+
+  /* Note type palette */
+  --note-tap: #38bdf8;
+  --note-hold: #34d399;
+  --note-slide: #fb7185;
+
+  /* Typography */
+  --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Radii & Spacing */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  --shadow-glass: 0 14px 36px rgba(4, 12, 24, 0.38);
+  --shadow-soft: 0 6px 18px rgba(4, 12, 24, 0.28);
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}

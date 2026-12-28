@@ -1,0 +1,261 @@
+import * as THREE from 'three';
+import { BIOMES, type BiomeConfig } from '../data/biomes';
+import type { BiomeId, ChartNote, LaneIndex } from '../types/chart';
+import type { GraphicsQuality, JudgmentGrade } from '../types/gameplay';
+import { SkyAndAtmosphere } from './SkyAndAtmosphere';
+import { WorldBuilder } from './WorldBuilder';
+import { HighwayTrack, HIGHWAY_WIDTH, PERFECT_LINE_Z, laneToX } from './HighwayTrack';
+import { NoteRenderer3D, type NoteVisualState } from './NoteRenderer3D';
+
+export type SceneMode = 'menu' | 'gameplay' | 'editor';
+
+export class HorizonScene {
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+
+  private ambientLight: THREE.AmbientLight;
+  private hemiLight: THREE.HemisphereLight;
+  private dirLight: THREE.DirectionalLight;
+  private fog: THREE.FogExp2;
+
+  private sky: SkyAndAtmosphere;
+  private world: WorldBuilder;
+  readonly highway: HighwayTrack;
+  readonly notes: NoteRenderer3D;
+
+  private mode: SceneMode = 'menu';
+  private elapsed = 0;
+  private lastRaf = 0;
+  private rafId = 0;
+  private worldSpeed = 16;
+  private currentBiomeId: BiomeId = 'sunlit-morning';
+  private onFrameCallback: ((dt: number, beatEnergy: number) => void) | null = null;
+  private getBeatEnergyFn: (() => number) | null = null;
+
+  constructor(canvas: HTMLCanvasElement, quality: GraphicsQuality = 'balanced') {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: quality !== 'battery',
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.scene = new THREE.Scene();
+    this.fog = new THREE.FogExp2('#d9eef8', 0.0062);
+    this.scene.fog = this.fog;
+
+    // Landscape-first 3D perspective camera tilted forward looking down the 4-lane highway
+    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / Math.max(1, window.innerHeight), 0.2, 280);
+    this.camera.position.set(0, 6.2, 8.2);
+    this.camera.lookAt(0, 1.35, -18);
+
+    // Rich 3-point daylight/twilight lighting rig
+    this.ambientLight = new THREE.AmbientLight('#fff7e8', 0.68);
+    this.hemiLight = new THREE.HemisphereLight('#8fd2ff', '#5f8b4d', 0.78);
+    this.dirLight = new THREE.DirectionalLight('#fff4d6', 1.55);
+    this.dirLight.position.set(22, 34, 18);
+    this.scene.add(this.ambientLight, this.hemiLight, this.dirLight);
+
+    // Subsystems
+    const particleCount = quality === 'high' ? 200 : quality === 'balanced' ? 140 : 75;
+    this.sky = new SkyAndAtmosphere(particleCount);
+    this.world = new WorldBuilder();
+    this.highway = new HighwayTrack();
+    this.notes = new NoteRenderer3D();
+
+    this.scene.add(this.sky.group, this.world.group, this.highway.group, this.notes.group);
+
+    this.applyBiome('sunlit-morning');
+    this.applyQuality(quality);
+    this.handleResize();
+
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
+  }
+
+  setFrameHooks(
+    onFrame: ((dt: number, beatEnergy: number) => void) | null,
+    getBeatEnergy?: () => number
+  ): void {
+    this.onFrameCallback = onFrame;
+    if (getBeatEnergy) this.getBeatEnergyFn = getBeatEnergy;
+  }
+
+  setMode(mode: SceneMode): void {
+    this.mode = mode;
+    this.notes.group.visible = mode === 'gameplay';
+    this.highway.group.visible = mode !== 'editor';
+    if (mode !== 'gameplay') {
+      this.highway.clearPressed();
+    }
+    this.updateCameraForViewport();
+  }
+
+  setWorldSpeed(speed: number): void {
+    this.worldSpeed = speed;
+  }
+
+  applyQuality(quality: GraphicsQuality): void {
+    const maxDpr = quality === 'high' ? 2.0 : quality === 'balanced' ? 1.5 : 1.0;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.handleResize();
+  }
+
+  applyBiome(biomeId: BiomeId): void {
+    this.currentBiomeId = biomeId;
+    const biome: BiomeConfig = BIOMES[biomeId] ?? BIOMES['sunlit-morning'];
+
+    this.fog.color.set(biome.fogColor);
+    this.fog.density = biome.fogDensity;
+
+    this.ambientLight.color.set(biome.ambientColor);
+    this.ambientLight.intensity = biome.ambientIntensity;
+    this.hemiLight.color.set(biome.hemiSky);
+    this.hemiLight.groundColor.set(biome.hemiGround);
+    this.hemiLight.intensity = biome.hemiIntensity;
+    this.dirLight.color.set(biome.dirLightColor);
+    this.dirLight.intensity = biome.dirLightIntensity;
+    this.dirLight.position.set(
+      biome.sunPosition[0] * 0.45,
+      Math.max(16, biome.sunPosition[1]),
+      18
+    );
+
+    this.sky.applyBiome(biome);
+    this.world.applyBiome(biome);
+    this.syncCssBiomeTokens(biome);
+  }
+
+  getBiomeId(): BiomeId {
+    return this.currentBiomeId;
+  }
+
+  loadChartNotes(notes: ChartNote[], noteSpeed: number): void {
+    this.notes.setNoteSpeed(noteSpeed);
+    this.notes.loadChart(notes);
+  }
+
+  updateNotes(songTimeMs: number, states: Map<string, NoteVisualState>): void {
+    this.notes.update(songTimeMs, states);
+  }
+
+  setLanePressed(lane: LaneIndex, pressed: boolean): void {
+    this.highway.setLanePressed(lane, pressed);
+  }
+
+  triggerHitBurst(lane: number, grade: JudgmentGrade): void {
+    this.highway.triggerHitBurst(lane, grade);
+  }
+
+  /**
+   * Projects the 4-lane highway edges at the Perfect Line (z = 0) to normalized screen X [0..1],
+   * enabling razor-sharp touchscreen lane mapping across any phone/tablet aspect ratio!
+   */
+  getHighwayScreenBounds(): { leftNorm: number; rightNorm: number; laneCentersNorm: number[] } {
+    const projectX = (worldX: number): number => {
+      const v = new THREE.Vector3(worldX, 0.05, PERFECT_LINE_Z);
+      v.project(this.camera);
+      return (v.x + 1) * 0.5;
+    };
+    return {
+      leftNorm: projectX(-HIGHWAY_WIDTH * 0.5),
+      rightNorm: projectX(HIGHWAY_WIDTH * 0.5),
+      laneCentersNorm: [0, 1, 2, 3].map((l) => projectX(laneToX(l))),
+    };
+  }
+
+  start(): void {
+    if (this.rafId) return;
+    this.lastRaf = performance.now();
+    const tick = (now: number) => {
+      this.rafId = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastRaf) / 1000));
+      this.lastRaf = now;
+      this.elapsed += dt;
+
+      const beatEnergy = this.getBeatEnergyFn ? this.getBeatEnergyFn() : 0;
+
+      if (this.onFrameCallback) {
+        this.onFrameCallback(dt, beatEnergy);
+      }
+
+      // Skip heavy 3D renders while Track Editor covers the screen to save mobile battery
+      if (this.mode === 'editor') {
+        return;
+      }
+
+      // Subtle organic camera life in menu vs rock-steady precision in gameplay
+      if (this.mode === 'menu') {
+        this.camera.position.x = Math.sin(this.elapsed * 0.35) * 0.75;
+        this.camera.position.y = 6.35 + Math.sin(this.elapsed * 0.52) * 0.16;
+        this.camera.lookAt(0, 1.55, -20);
+      } else {
+        // Rock-steady horizontal alignment for pinpoint touch reading, tiny horizon breathe
+        this.camera.position.x = 0;
+        this.camera.position.y = 6.15 + beatEnergy * 0.06;
+        this.camera.lookAt(0, 1.25, -18.5);
+      }
+
+      const activeSpeed = this.mode === 'menu' ? 11 : this.worldSpeed;
+      this.sky.update(dt, this.elapsed, beatEnergy, activeSpeed);
+      this.world.update(dt, activeSpeed);
+      this.highway.update(dt, beatEnergy);
+
+      this.renderer.render(this.scene, this.camera);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  stop(): void {
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+  }
+
+  dispose(): void {
+    this.stop();
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
+    this.notes.clear();
+    this.renderer.dispose();
+  }
+
+  private handleResize = (): void => {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.updateCameraForViewport();
+  };
+
+  private updateCameraForViewport(): void {
+    const aspect = this.camera.aspect;
+    // Dynamically adjust FOV so the 4-lane highway fills an ideal ergonomic width on both 20:9 phones and 4:3 tablets
+    if (aspect > 1.95) {
+      this.camera.fov = 47;
+      this.camera.position.z = 8.4;
+    } else if (aspect < 1.45) {
+      this.camera.fov = 56;
+      this.camera.position.z = 9.0;
+    } else {
+      this.camera.fov = 51;
+      this.camera.position.z = 8.6;
+    }
+    this.camera.updateProjectionMatrix();
+  }
+
+  private syncCssBiomeTokens(biome: BiomeConfig): void {
+    const root = document.documentElement.style;
+    root.setProperty('--accent', biome.uiAccent);
+    root.setProperty('--accent-soft', biome.uiAccentSoft);
+    root.setProperty('--accent-warm', biome.uiAccentWarm);
+    root.setProperty('--glass-bg', biome.uiGlassBg);
+    root.setProperty('--text-primary', biome.uiText);
+    root.setProperty('--text-muted', biome.uiTextMuted);
+  }
+}
