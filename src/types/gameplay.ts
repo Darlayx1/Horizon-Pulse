@@ -54,7 +54,7 @@ export interface GameplayResult extends GameplayStats {
 
 export type GraphicsQuality = 'high' | 'balanced' | 'battery' | 'esports';
 
-export type TargetFpsOption = 'unlimited' | 144 | 120 | 90 | 60;
+export type TargetFpsOption = 'auto' | 60 | 90 | 120 | 144 | 165 | 240 | 'unlimited';
 
 export type FeatureOverride = 'auto' | 'on' | 'off';
 

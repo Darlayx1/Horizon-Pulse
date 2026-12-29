@@ -491,17 +491,23 @@ class HorizonPulseApp {
   // --- Modals ---
 
   private openSettingsFlow(): void {
-    openSettingsModal(document.body, this.settings, this.audio, {
-      onChange: (next) => {
-        this.settings = next;
-        saveSettings(next);
-        this.applyAudioSettings();
-        this.scene.applyVisualSettings(next);
-        this.activeHud?.applySettings(next);
-        this.gameController?.updateSettings(next);
+    openSettingsModal(
+      document.body,
+      this.settings,
+      this.audio,
+      {
+        onChange: (next) => {
+          this.settings = next;
+          saveSettings(next);
+          this.applyAudioSettings();
+          this.scene.applyVisualSettings(next);
+          this.activeHud?.applySettings(next);
+          this.gameController?.updateSettings(next);
+        },
+        onClose: () => undefined,
       },
-      onClose: () => undefined,
-    });
+      this.scene.getDetectedDisplayHz()
+    );
   }
 
   private openImportFlow(): void {

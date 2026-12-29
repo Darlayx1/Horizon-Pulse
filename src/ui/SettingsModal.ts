@@ -34,7 +34,8 @@ export function openSettingsModal(
   parent: HTMLElement,
   initial: UserSettings,
   audio: AudioEngine,
-  cb: SettingsModalCallbacks
+  cb: SettingsModalCallbacks,
+  detectedDisplayHz = 60
 ): () => void {
   let settings: UserSettings = {
     ...initial,
@@ -185,7 +186,14 @@ export function openSettingsModal(
     }
 
     if (activeTab === 'graphics') {
+      const hzHint =
+        detectedDisplayHz <= 62
+          ? `VSync browser terdeteksi: <strong>${detectedDisplayHz} Hz</strong>. Memilih <strong>90–240 FPS / Unlimited</strong> akan otomatis mengaktifkan <em>High-Frequency Scheduler ⚡</em> di atas 60Hz. Untuk tampilan fisik 120Hz native di iPhone ProMotion, matikan <em>"Prefer Page Rendering Updates near 60fps"</em> di Pengaturan Safari → Lanjutan → Feature Flags.`
+          : `VSync browser terdeteksi: <strong>${detectedDisplayHz} Hz native</strong> — layar siap menampilkan FPS tinggi secara mulus!`;
       return `
+        <div class="settings-hz-info">
+          <span>${hzHint}</span>
+        </div>
         <div class="settings-grid">
           <div class="setting-item">
             <div class="setting-item-head"><span>Preset Kualitas Grafis 3D</span></div>
@@ -200,11 +208,14 @@ export function openSettingsModal(
           <div class="setting-item">
             <div class="setting-item-head"><span>Target FPS Gameplay</span></div>
             <select id="set-fps" class="input-compact">
-              <option value="unlimited" ${settings.targetFps === 'unlimited' ? 'selected' : ''}>Maksimal / Native (120–240+ FPS)</option>
-              <option value="144" ${settings.targetFps === 144 ? 'selected' : ''}>144 FPS</option>
-              <option value="120" ${settings.targetFps === 120 ? 'selected' : ''}>120 FPS</option>
+              <option value="auto" ${settings.targetFps === 'auto' ? 'selected' : ''}>Auto / Native Layar (VSync — Paling Dingin)</option>
+              <option value="60" ${settings.targetFps === 60 ? 'selected' : ''}>60 FPS</option>
               <option value="90" ${settings.targetFps === 90 ? 'selected' : ''}>90 FPS</option>
-              <option value="60" ${settings.targetFps === 60 ? 'selected' : ''}>60 FPS (Hemat Suhu)</option>
+              <option value="120" ${settings.targetFps === 120 ? 'selected' : ''}>120 FPS (Direkomendasikan)</option>
+              <option value="144" ${settings.targetFps === 144 ? 'selected' : ''}>144 FPS</option>
+              <option value="165" ${settings.targetFps === 165 ? 'selected' : ''}>165 FPS</option>
+              <option value="240" ${settings.targetFps === 240 ? 'selected' : ''}>240 FPS</option>
+              <option value="unlimited" ${settings.targetFps === 'unlimited' ? 'selected' : ''}>Unlimited (Unlock Penuh ⚡)</option>
             </select>
           </div>
 
@@ -521,7 +532,9 @@ export function openSettingsModal(
 
     overlay.querySelector('#set-fps')?.addEventListener('change', (e) => {
       const val = (e.target as HTMLSelectElement).value;
-      settings.targetFps = (val === 'unlimited' ? 'unlimited' : Number(val)) as TargetFpsOption;
+      settings.targetFps = (
+        val === 'auto' || val === 'unlimited' ? val : Number(val)
+      ) as TargetFpsOption;
       emitChange();
     });
 

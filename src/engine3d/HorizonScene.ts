@@ -25,11 +25,67 @@ export interface SekaiCameraParams {
   lookZ: number;
 }
 
+export type SchedulerMode = 'vsync' | 'unlocked';
+
 export interface ScenePerfMetrics {
   fps: number;
   frameTimeMs: number;
   drawCalls: number;
   triangles: number;
+  displayHz: number;
+  schedulerMode: SchedulerMode;
+}
+
+const STANDARD_REFRESH_RATES = [60, 90, 120, 144, 165, 240] as const;
+
+export function snapToStandardHz(rawHz: number): number {
+  if (!Number.isFinite(rawHz) || rawHz <= 0) return 60;
+  let best: number = STANDARD_REFRESH_RATES[0];
+  let bestDiff = Math.abs(rawHz - best);
+  for (let i = 1; i < STANDARD_REFRESH_RATES.length; i++) {
+    const rate = STANDARD_REFRESH_RATES[i];
+    const diff = Math.abs(rawHz - rate);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = rate;
+    }
+  }
+  return best;
+}
+
+/**
+ * Decides whether gameplay should run on the unlocked high-frequency scheduler
+ * (setTimeout + MessageChannel) instead of native requestAnimationFrame VSync.
+ */
+export function shouldUseUnlockedScheduler(
+  mode: SceneMode,
+  targetFps: TargetFpsOption,
+  displayHz: number
+): boolean {
+  if (mode !== 'gameplay') return false;
+  if (targetFps === 'auto') return false;
+  if (targetFps === 'unlimited') return true;
+  return targetFps > displayHz + 2;
+}
+
+/**
+ * Fractional accumulator frame pacer for native VSync rAF.
+ * Prevents dropping 90 FPS on 120Hz displays down to 60 FPS!
+ */
+export function stepFractionalPacer(
+  accumMs: number,
+  rawDeltaMs: number,
+  targetIntervalMs: number
+): { render: boolean; nextAccum: number } {
+  const clampedDelta = Math.max(0, Math.min(rawDeltaMs, targetIntervalMs * 2));
+  const total = accumMs + clampedDelta;
+  if (total + 0.45 < targetIntervalMs) {
+    return { render: false, nextAccum: total };
+  }
+  return {
+    render: true,
+    nextAccum: Math.max(0, Math.min(targetIntervalMs, total - targetIntervalMs)),
+  };
 }
 
 /**
@@ -116,19 +172,29 @@ export class HorizonScene {
   private shadowsMode: FeatureOverride = 'auto';
   private bloomMode: FeatureOverride = 'auto';
   private particleDensity: ParticleDensity = 'normal';
-  private targetFps: TargetFpsOption = 'unlimited';
+  private targetFps: TargetFpsOption = 120;
   private cameraFovOffset = 0;
   private reducedMotion = false;
 
-  // Scene mode & power lifecycle state
+  // Scene mode & dual-mode scheduler lifecycle state
   private mode: SceneMode = 'menu';
   private running = false;
   private paused = false;
   private tabHidden = false;
   private elapsed = 0;
-  private lastRaf = 0;
-  private lastRenderMs = 0;
+
+  private detectedDisplayHz = 60;
+  private hzProbeRafId = 0;
+  private activeScheduler: SchedulerMode = 'vsync';
+  private loopActive = false;
+  private loopGeneration = 0;
   private rafId = 0;
+  private timerId = 0;
+  private msgChannel: MessageChannel | null = null;
+  private lastRaf = 0;
+  private lastTickMs = 0;
+  private pacerAccumMs = 0;
+  private nextDueMs = 0;
 
   // Live zero-GC FPS & frame-time telemetry
   private perfFrameCount = 0;
@@ -139,6 +205,8 @@ export class HorizonScene {
     frameTimeMs: 0,
     drawCalls: 0,
     triangles: 0,
+    displayHz: 60,
+    schedulerMode: 'vsync',
   };
 
   private worldSpeed = 16;
@@ -155,14 +223,30 @@ export class HorizonScene {
 
   constructor(canvas: HTMLCanvasElement, quality: GraphicsQuality = 'balanced') {
     this.quality = quality;
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
+    const contextAttrs: WebGLContextAttributes = {
       antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
       preserveDrawingBuffer: false,
-    });
+      desynchronized: true,
+    };
+    let customGl: WebGL2RenderingContext | null = null;
+    try {
+      customGl = canvas.getContext('webgl2', contextAttrs) as WebGL2RenderingContext | null;
+    } catch {
+      customGl = null;
+    }
+    this.renderer = customGl
+      ? new THREE.WebGLRenderer({ canvas, context: customGl })
+      : new THREE.WebGLRenderer({
+          canvas,
+          antialias: true,
+          powerPreference: 'high-performance',
+          alpha: false,
+          stencil: false,
+          preserveDrawingBuffer: false,
+        });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -237,6 +321,8 @@ export class HorizonScene {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleResize);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
+
+    this.startDisplayHzProbe();
 
     // Expose read-only runtime telemetry helper for performance verification
     (window as unknown as { __horizonScene?: HorizonScene }).__horizonScene = this;
@@ -332,6 +418,7 @@ export class HorizonScene {
       this.resolutionScale !== settings.resolutionScale ||
       this.shadowsMode !== settings.shadowsMode ||
       this.bloomMode !== settings.bloomMode;
+    const fpsChanged = this.targetFps !== settings.targetFps;
 
     this.quality = settings.graphicsQuality;
     this.resolutionScale = settings.resolutionScale;
@@ -351,6 +438,9 @@ export class HorizonScene {
       this.applyGraphicsConfig();
     } else {
       this.updateCameraForViewport();
+    }
+    if (fpsChanged) {
+      this.syncLoopState();
     }
   }
 
@@ -497,6 +587,39 @@ export class HorizonScene {
     return Math.max(0.78, Math.min(0.885, mid));
   }
 
+  getDetectedDisplayHz(): number {
+    return this.detectedDisplayHz;
+  }
+
+  private startDisplayHzProbe(): void {
+    if (typeof requestAnimationFrame === 'undefined' || this.hzProbeRafId) return;
+    const samples: number[] = [];
+    let prevTs = 0;
+
+    const probe = (ts: number) => {
+      if (prevTs > 0) {
+        const dtMs = ts - prevTs;
+        if (dtMs >= 2 && dtMs <= 40) {
+          samples.push(dtMs);
+        }
+      }
+      prevTs = ts;
+      if (samples.length >= 14) {
+        this.hzProbeRafId = 0;
+        samples.sort((a, b) => a - b);
+        const medianMs = samples[Math.floor(samples.length / 2)];
+        const rawHz = 1000 / Math.max(1, medianMs);
+        const snapped = snapToStandardHz(rawHz);
+        this.detectedDisplayHz = snapped;
+        this.perfMetrics.displayHz = snapped;
+        this.syncLoopState();
+        return;
+      }
+      this.hzProbeRafId = requestAnimationFrame(probe);
+    };
+    this.hzProbeRafId = requestAnimationFrame(probe);
+  }
+
   start(): void {
     this.running = true;
     this.syncLoopState();
@@ -504,7 +627,7 @@ export class HorizonScene {
 
   stop(): void {
     this.running = false;
-    this.stopRaf();
+    this.stopLoop();
   }
 
   private shouldTick(): boolean {
@@ -515,137 +638,270 @@ export class HorizonScene {
   }
 
   private syncLoopState(): void {
-    if (this.shouldTick()) {
-      this.startRaf();
+    if (!this.shouldTick()) {
+      this.stopLoop();
+      return;
+    }
+    const desiredMode: SchedulerMode = shouldUseUnlockedScheduler(
+      this.mode,
+      this.targetFps,
+      this.detectedDisplayHz
+    )
+      ? 'unlocked'
+      : 'vsync';
+
+    if (this.loopActive && this.activeScheduler === desiredMode) {
+      // If unlocked numeric target changed, reset nextDueMs so new pace applies instantly
+      if (desiredMode === 'unlocked') {
+        this.nextDueMs = performance.now();
+      }
+      return;
+    }
+
+    this.stopLoop();
+    this.activeScheduler = desiredMode;
+    this.perfMetrics.schedulerMode = desiredMode;
+    this.perfMetrics.displayHz = this.detectedDisplayHz;
+
+    if (desiredMode === 'unlocked') {
+      this.startUnlockedLoop();
     } else {
-      this.stopRaf();
+      this.startVsyncLoop();
     }
   }
 
-  private stopRaf(): void {
+  private stopLoop(): void {
+    this.loopActive = false;
+    this.loopGeneration++;
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
     }
+    if (this.timerId) {
+      window.clearTimeout(this.timerId);
+      this.timerId = 0;
+    }
+    if (this.msgChannel) {
+      this.msgChannel.port1.onmessage = null;
+    }
   }
 
-  private startRaf(): void {
-    if (this.rafId) return;
-    const nowInit = performance.now();
-    this.lastRaf = nowInit;
-    this.lastRenderMs = 0;
-    this.perfWindowStartMs = nowInit;
+  private resetPerfWindow(now: number): void {
+    this.lastRaf = now;
+    this.lastTickMs = now;
+    this.pacerAccumMs = 0;
+    this.nextDueMs = now;
+    this.perfWindowStartMs = now;
     this.perfFrameCount = 0;
+  }
+
+  /**
+   * Mode 1: Native VSync requestAnimationFrame + Fractional Accumulator Pacer.
+   * Used in Menu (calm 30 FPS), Auto (native display Hz), or when targetFps <= displayHz.
+   */
+  private startVsyncLoop(): void {
+    const gen = ++this.loopGeneration;
+    this.loopActive = true;
+    const nowInit = performance.now();
+    this.resetPerfWindow(nowInit);
 
     const tick = (now: number) => {
-      if (!this.shouldTick()) {
-        this.rafId = 0;
+      if (gen !== this.loopGeneration || !this.shouldTick()) {
+        if (gen === this.loopGeneration) this.rafId = 0;
         return;
       }
       this.rafId = requestAnimationFrame(tick);
 
-      // Frame pacing:
-      // - Menu mode: calm 30 FPS to keep mobile devices cool between songs
-      // - Gameplay mode: 'unlimited' runs at full native 120/144/165/240+ Hz;
-      //   numeric caps (60/90/120/144) pace cleanly with 0.85ms VSync tolerance
-      const minIntervalMs =
+      const rawTickDelta = Math.max(0, now - this.lastTickMs);
+      this.lastTickMs = now;
+
+      const targetIntervalMs =
         this.mode === 'menu'
-          ? 32.5
-          : this.targetFps === 'unlimited'
+          ? 1000 / 30
+          : this.targetFps === 'auto' || this.targetFps === 'unlimited'
           ? 0
-          : 1000 / this.targetFps - 0.85;
+          : 1000 / this.targetFps;
 
-      if (minIntervalMs > 0 && this.lastRenderMs > 0 && now - this.lastRenderMs < minIntervalMs) {
-        return;
-      }
-
-      const rawDt = (now - this.lastRaf) / 1000;
-      const dt = Math.min(0.05, Math.max(0.0005, rawDt));
-      this.lastRaf = now;
-      this.lastRenderMs = now;
-      this.elapsed += dt;
-
-      // Measure live FPS & smooth EMA frame time (zero allocations)
-      this.perfFrameCount++;
-      const frameDeltaMs = rawDt * 1000;
-      if (frameDeltaMs > 0 && frameDeltaMs < 200) {
-        this.perfEmaFrameMs += (frameDeltaMs - this.perfEmaFrameMs) * 0.12;
-      }
-      const winElapsed = now - this.perfWindowStartMs;
-      if (winElapsed >= 250) {
-        this.perfMetrics.fps = Math.round((this.perfFrameCount * 1000) / winElapsed);
-        this.perfMetrics.frameTimeMs = Math.round(this.perfEmaFrameMs * 10) / 10;
-        this.perfFrameCount = 0;
-        this.perfWindowStartMs = now;
-      }
-
-      const beatEnergy = this.getBeatEnergyFn ? this.getBeatEnergyFn() : 0;
-
-      if (this.onFrameCallback) {
-        this.onFrameCallback(dt, beatEnergy);
-      }
-
-      // Frame-rate-independent combo fever damping
-      const feverAlpha = 1 - Math.exp(-dt * 4.5);
-      const targetFever = this.mode === 'gameplay' ? this.comboFeverTarget : 0;
-      this.comboFever += (targetFever - this.comboFever) * feverAlpha;
-
-      // Gentle organic cloud-drift sunlight modulation
-      const cloudDrift =
-        0.94 +
-        0.06 * (Math.sin(this.elapsed * 0.24) * 0.62 + Math.sin(this.elapsed * 0.58 + 1.3) * 0.38);
-      this.dirLight.intensity = this.baseDirLightIntensity * cloudDrift;
-
-      // Scenic horizon camera in menu vs rock-steady Project SEKAI camera in gameplay
-      if (this.mode === 'menu') {
-        if (this.reducedMotion) {
-          this.camera.position.x = 0;
-          this.camera.position.y = 5.25;
-        } else {
-          this.camera.position.x = Math.sin(this.elapsed * 0.32) * 0.62;
-          this.camera.position.y = 5.25 + Math.sin(this.elapsed * 0.48) * 0.12;
+      if (targetIntervalMs > 0) {
+        const paced = stepFractionalPacer(this.pacerAccumMs, rawTickDelta, targetIntervalMs);
+        this.pacerAccumMs = paced.nextAccum;
+        if (!paced.render) {
+          return;
         }
-        this.camera.lookAt(0, 1.85, -26.5);
-      } else {
-        this.camera.position.set(0, this.gameplayCam.y, this.gameplayCam.z);
-        const beatKick = this.reducedMotion ? 0 : beatEnergy * 0.14;
-        const liveFov = this.gameplayCam.fov + this.cameraFovOffset - beatKick;
-        if (Math.abs(this.camera.fov - liveFov) > 0.01) {
-          this.camera.fov = liveFov;
-          this.camera.updateProjectionMatrix();
-        }
-        this.camera.lookAt(0, this.gameplayCam.lookY, this.gameplayCam.lookZ);
       }
 
-      const activeSpeed = this.mode === 'menu' ? 10.5 : this.worldSpeed;
-      this.highway.setComboFever(this.comboFever);
-      this.sky.update(dt, this.elapsed, beatEnergy, activeSpeed, this.comboFever);
-      this.world.update(dt, activeSpeed);
-      this.highway.update(dt, beatEnergy, activeSpeed);
-
-      // Move pooled warm PointLights smoothly to the nearest streetlamps passing by the player
-      if (this.activeLampLightCount > 0) {
-        this.updateDynamicStreetLampLights();
-      }
-
-      // Strictly interaction-only HDR bloom: dynamically bypasses EffectComposer when idle/menu!
-      const interactionEnergy =
-        this.mode === 'gameplay' ? this.highway.getInteractionEnergy() : 0;
-      const needsBloom =
-        this.mode === 'gameplay' &&
-        (interactionEnergy > 0.004 || this.notes.hasActiveGlow());
-      this.postFX.setBloomActive(needsBloom);
-      if (needsBloom) {
-        this.postFX.setDynamicBoost(interactionEnergy * 0.12);
-      }
-
-      this.postFX.render();
+      this.executeFrame(now);
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
+  /**
+   * Mode 2: Hybrid High-Frequency Precision Scheduler (coarse setTimeout + MessageChannel).
+   * Bypasses 60Hz browser rAF throttling (e.g. iOS Safari ProMotion or dynamic Android Hz)
+   * so gameplay strictly hits the user's selected 90 / 120 / 144 / 165 / 240 / Unlimited FPS
+   * while yielding cleanly to pointer/touch/audio events between every frame.
+   */
+  private startUnlockedLoop(): void {
+    const gen = ++this.loopGeneration;
+    this.loopActive = true;
+    const nowInit = performance.now();
+    this.resetPerfWindow(nowInit);
+
+    if (!this.msgChannel && typeof MessageChannel !== 'undefined') {
+      this.msgChannel = new MessageChannel();
+    }
+
+    const scheduleNext = () => {
+      if (gen !== this.loopGeneration || !this.shouldTick()) return;
+
+      const now = performance.now();
+      const remaining = this.nextDueMs - now;
+      if (remaining > 5.0) {
+        this.timerId = window.setTimeout(step, Math.floor(remaining - 4.0));
+      } else if (remaining > 1.5) {
+        this.timerId = window.setTimeout(step, 1);
+      } else if (this.msgChannel) {
+        this.msgChannel.port2.postMessage(null);
+      } else {
+        this.timerId = window.setTimeout(step, 0);
+      }
+    };
+
+    const step = () => {
+      this.timerId = 0;
+      if (gen !== this.loopGeneration || !this.shouldTick()) {
+        return;
+      }
+
+      const now = performance.now();
+      const intervalMs =
+        this.targetFps === 'unlimited'
+          ? 2.0
+          : typeof this.targetFps === 'number'
+          ? 1000 / this.targetFps
+          : 1000 / 120;
+
+      // Guard against firing significantly early
+      if (this.nextDueMs > 0 && now < this.nextDueMs - 0.6) {
+        scheduleNext();
+        return;
+      }
+
+      this.executeFrame(now);
+
+      // Advance target deadline monotonically; reset cleanly on spiral-of-death / slow GPU frames
+      const after = performance.now();
+      this.nextDueMs += intervalMs;
+      if (this.nextDueMs <= after) {
+        this.nextDueMs = after + intervalMs;
+      }
+      scheduleNext();
+    };
+
+    if (this.msgChannel) {
+      this.msgChannel.port1.onmessage = step;
+    }
+
+    this.nextDueMs = nowInit;
+    scheduleNext();
+  }
+
+  private executeFrame(now: number): void {
+    const rawDt = (now - this.lastRaf) / 1000;
+    const dt = Math.min(0.05, Math.max(0.0005, rawDt));
+    this.lastRaf = now;
+    this.elapsed += dt;
+
+    // Measure live actual rendered FPS & smooth EMA frame time (zero allocations)
+    this.perfFrameCount++;
+    const frameDeltaMs = rawDt * 1000;
+    if (frameDeltaMs > 0 && frameDeltaMs < 200) {
+      this.perfEmaFrameMs += (frameDeltaMs - this.perfEmaFrameMs) * 0.12;
+    }
+    const winElapsed = now - this.perfWindowStartMs;
+    if (winElapsed >= 250) {
+      this.perfMetrics.fps = Math.round((this.perfFrameCount * 1000) / winElapsed);
+      this.perfMetrics.frameTimeMs = Math.round(this.perfEmaFrameMs * 10) / 10;
+      this.perfMetrics.displayHz = this.detectedDisplayHz;
+      this.perfMetrics.schedulerMode = this.activeScheduler;
+      this.perfFrameCount = 0;
+      this.perfWindowStartMs = now;
+    }
+
+    const beatEnergy = this.getBeatEnergyFn ? this.getBeatEnergyFn() : 0;
+
+    if (this.onFrameCallback) {
+      this.onFrameCallback(dt, beatEnergy);
+    }
+
+    // Frame-rate-independent combo fever damping
+    const feverAlpha = 1 - Math.exp(-dt * 4.5);
+    const targetFever = this.mode === 'gameplay' ? this.comboFeverTarget : 0;
+    this.comboFever += (targetFever - this.comboFever) * feverAlpha;
+
+    // Gentle organic cloud-drift sunlight modulation
+    const cloudDrift =
+      0.94 +
+      0.06 * (Math.sin(this.elapsed * 0.24) * 0.62 + Math.sin(this.elapsed * 0.58 + 1.3) * 0.38);
+    this.dirLight.intensity = this.baseDirLightIntensity * cloudDrift;
+
+    // Scenic horizon camera in menu vs rock-steady Project SEKAI camera in gameplay
+    if (this.mode === 'menu') {
+      if (this.reducedMotion) {
+        this.camera.position.x = 0;
+        this.camera.position.y = 5.25;
+      } else {
+        this.camera.position.x = Math.sin(this.elapsed * 0.32) * 0.62;
+        this.camera.position.y = 5.25 + Math.sin(this.elapsed * 0.48) * 0.12;
+      }
+      this.camera.lookAt(0, 1.85, -26.5);
+    } else {
+      this.camera.position.set(0, this.gameplayCam.y, this.gameplayCam.z);
+      const beatKick = this.reducedMotion ? 0 : beatEnergy * 0.14;
+      const liveFov = this.gameplayCam.fov + this.cameraFovOffset - beatKick;
+      if (Math.abs(this.camera.fov - liveFov) > 0.01) {
+        this.camera.fov = liveFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.lookAt(0, this.gameplayCam.lookY, this.gameplayCam.lookZ);
+    }
+
+    const activeSpeed = this.mode === 'menu' ? 10.5 : this.worldSpeed;
+    this.highway.setComboFever(this.comboFever);
+    this.sky.update(dt, this.elapsed, beatEnergy, activeSpeed, this.comboFever);
+    this.world.update(dt, activeSpeed);
+    this.highway.update(dt, beatEnergy, activeSpeed);
+
+    // Move pooled warm PointLights smoothly to the nearest streetlamps passing by the player
+    if (this.activeLampLightCount > 0) {
+      this.updateDynamicStreetLampLights();
+    }
+
+    // Strictly interaction-only HDR bloom: dynamically bypasses EffectComposer when idle/menu!
+    const interactionEnergy =
+      this.mode === 'gameplay' ? this.highway.getInteractionEnergy() : 0;
+    const needsBloom =
+      this.mode === 'gameplay' &&
+      (interactionEnergy > 0.004 || this.notes.hasActiveGlow());
+    this.postFX.setBloomActive(needsBloom);
+    if (needsBloom) {
+      this.postFX.setDynamicBoost(interactionEnergy * 0.12);
+    }
+
+    this.postFX.render();
+  }
+
   dispose(): void {
     this.stop();
+    if (this.hzProbeRafId) {
+      cancelAnimationFrame(this.hzProbeRafId);
+      this.hzProbeRafId = 0;
+    }
+    if (this.msgChannel) {
+      this.msgChannel.port1.close();
+      this.msgChannel.port2.close();
+      this.msgChannel = null;
+    }
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);

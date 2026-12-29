@@ -348,7 +348,8 @@ export class GameplayHUD {
   ): void {
     // 0. Live FPS & Frame-Time Telemetry Badge (updates only ~4x/sec when value changes)
     if (this.showFpsCounter && perf && perf.fps > 0) {
-      const fpsText = `${perf.fps} FPS • ${perf.frameTimeMs.toFixed(1)}ms`;
+      const unlocked = perf.schedulerMode === 'unlocked' && perf.fps > perf.displayHz + 10;
+      const fpsText = `${perf.fps} FPS • ${perf.frameTimeMs.toFixed(1)}ms${unlocked ? ' ⚡' : ''}`;
       if (fpsText !== this.lastFpsText) {
         this.lastFpsText = fpsText;
         this.fpsBadgeEl.textContent = fpsText;

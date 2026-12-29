@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { computeEffectivePixelRatio } from '../src/engine3d/HorizonScene';
+import {
+  computeEffectivePixelRatio,
+  shouldUseUnlockedScheduler,
+  snapToStandardHz,
+  stepFractionalPacer,
+} from '../src/engine3d/HorizonScene';
 import { JudgmentEngine, mirrorChartData } from '../src/gameplay/JudgmentEngine';
 import { AudioEngine } from '../src/audio/AudioEngine';
 import {
@@ -299,5 +304,88 @@ describe('HitsoundSynth 3 Sound Packs', () => {
     expect(synth.getPack()).toBe('soft');
     synth.playHit('PERFECT', 'release');
     synth.playHit('BAD', 'tap');
+  });
+});
+
+describe('Hybrid High-Frequency Render Scheduler & Fractional Pacer', () => {
+  it('snaps raw browser rAF refresh rates accurately to standard Hz tiers', () => {
+    expect(snapToStandardHz(59.94)).toBe(60);
+    expect(snapToStandardHz(89.5)).toBe(90);
+    expect(snapToStandardHz(119.88)).toBe(120);
+    expect(snapToStandardHz(144.2)).toBe(144);
+    expect(snapToStandardHz(165)).toBe(165);
+    expect(snapToStandardHz(239.7)).toBe(240);
+  });
+
+  it('activates unlocked high-frequency scheduler strictly when target exceeds browser rAF Hz or is unlimited', () => {
+    // Menu always stays on calm VSync rAF
+    expect(shouldUseUnlockedScheduler('menu', 'unlimited', 60)).toBe(false);
+    expect(shouldUseUnlockedScheduler('menu', 120, 60)).toBe(false);
+
+    // Auto always follows native VSync rAF
+    expect(shouldUseUnlockedScheduler('gameplay', 'auto', 60)).toBe(false);
+    expect(shouldUseUnlockedScheduler('gameplay', 'auto', 120)).toBe(false);
+
+    // On 60Hz locked browser (e.g. iOS Safari default), 90/120/144/165/240/unlimited MUST unlock
+    expect(shouldUseUnlockedScheduler('gameplay', 60, 60)).toBe(false);
+    expect(shouldUseUnlockedScheduler('gameplay', 90, 60)).toBe(true);
+    expect(shouldUseUnlockedScheduler('gameplay', 120, 60)).toBe(true);
+    expect(shouldUseUnlockedScheduler('gameplay', 144, 60)).toBe(true);
+    expect(shouldUseUnlockedScheduler('gameplay', 165, 60)).toBe(true);
+    expect(shouldUseUnlockedScheduler('gameplay', 240, 60)).toBe(true);
+    expect(shouldUseUnlockedScheduler('gameplay', 'unlimited', 60)).toBe(true);
+
+    // On native 120Hz browser, 60/90/120 stay on native VSync rAF; 144/unlimited unlock
+    expect(shouldUseUnlockedScheduler('gameplay', 90, 120)).toBe(false);
+    expect(shouldUseUnlockedScheduler('gameplay', 120, 120)).toBe(false);
+    expect(shouldUseUnlockedScheduler('gameplay', 144, 120)).toBe(true);
+    expect(shouldUseUnlockedScheduler('gameplay', 'unlimited', 120)).toBe(true);
+  });
+
+  it('paces fractional targets accurately (90 FPS on 120Hz = 90 renders/sec, 60 on 120Hz = 60, 120 on 144Hz = 120)', () => {
+    const simulate = (targetFps: number, displayHz: number, seconds = 2) => {
+      const totalTicks = displayHz * seconds;
+      const rawDeltaMs = 1000 / displayHz;
+      const targetIntervalMs = 1000 / targetFps;
+      let accum = 0;
+      let renders = 0;
+      for (let i = 0; i < totalTicks; i++) {
+        const res = stepFractionalPacer(accum, rawDeltaMs, targetIntervalMs);
+        accum = res.nextAccum;
+        if (res.render) renders++;
+      }
+      return renders / seconds;
+    };
+
+    expect(simulate(90, 120)).toBeCloseTo(90, 0);
+    expect(simulate(60, 120)).toBeCloseTo(60, 0);
+    expect(simulate(120, 144)).toBeCloseTo(120, 0);
+    expect(simulate(30, 120)).toBeCloseTo(30, 0);
+  });
+
+  it('validates and preserves all 8 TargetFpsOption values in localStorage', () => {
+    const memStore = new Map<string, string>();
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => memStore.get(k) ?? null,
+        setItem: (k: string, v: string) => memStore.set(k, v),
+        removeItem: (k: string) => memStore.delete(k),
+      },
+    });
+    try {
+      const base = createDefaultSettings();
+      expect(base.targetFps).toBe(120);
+      for (const opt of ['auto', 60, 90, 120, 144, 165, 240, 'unlimited'] as const) {
+        saveSettings({ ...base, targetFps: opt });
+        expect(loadSettings().targetFps).toBe(opt);
+      }
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
   });
 });

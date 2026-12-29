@@ -12,7 +12,7 @@ import type {
 const SETTINGS_KEY = 'horizon-pulse:settings:v1';
 
 const VALID_QUALITIES = new Set<GraphicsQuality>(['high', 'balanced', 'battery', 'esports']);
-const VALID_FPS = new Set<TargetFpsOption>(['unlimited', 144, 120, 90, 60]);
+const VALID_FPS = new Set<TargetFpsOption>(['auto', 60, 90, 120, 144, 165, 240, 'unlimited']);
 const VALID_OVERRIDES = new Set<FeatureOverride>(['auto', 'on', 'off']);
 const VALID_PARTICLES = new Set<ParticleDensity>(['off', 'low', 'normal', 'high']);
 const VALID_PACKS = new Set<HitsoundPack>(['crystal', 'arcade', 'soft']);
@@ -45,7 +45,7 @@ export function createDefaultSettings(): UserSettings {
     hapticsEnabled: true,
     graphicsQuality: detectDefaultQuality(),
     laneGlowIntensity: 0.85,
-    targetFps: 'unlimited',
+    targetFps: 120,
     resolutionScale: 1.0,
     shadowsMode: 'auto',
     bloomMode: 'auto',

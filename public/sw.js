@@ -1,4 +1,4 @@
-const CACHE_NAME = 'horizon-pulse-v2';
+const CACHE_NAME = 'horizon-pulse-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -26,6 +26,29 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  // Network-first for navigation / HTML documents so new deploys activate immediately
+  const isNav =
+    request.mode === 'navigate' ||
+    (request.headers.get('accept') || '').includes('text/html') ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('/index.html');
+
+  if (isNav) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for static assets (JS/CSS/audio/images)
   event.respondWith(
     caches.match(request).then((cached) => {
       const fetchPromise = fetch(request)
