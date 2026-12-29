@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { JudgmentEngine } from '../src/gameplay/JudgmentEngine';
+import { computeRankGrade, JudgmentEngine } from '../src/gameplay/JudgmentEngine';
+import { mapProgressToVisualPct } from '../src/ui/GameplayHUD';
 import { computeTotalJudgments, type ChartData } from '../src/types/chart';
 
 function makeTestChart(notes: ChartData['notes']): ChartData {
@@ -135,5 +136,41 @@ describe('JudgmentEngine', () => {
     expect(res.fullCombo).toBe(true);
     expect(res.allPerfect).toBe(true);
     expect(res.grade).toBe('S+');
+    expect(res.gameProgressPct).toBeCloseTo(100, 1);
+  });
+
+  it('computes Rank thresholds including A+, cumulative gameProgressPct, and noteVisualKind', () => {
+    expect(computeRankGrade(99, true, true)).toBe('S+');
+    expect(computeRankGrade(95.5, false, false)).toBe('S');
+    expect(computeRankGrade(91.2, false, false)).toBe('A+');
+    expect(computeRankGrade(84.0, false, false)).toBe('A');
+    expect(computeRankGrade(72.0, false, false)).toBe('B');
+    expect(computeRankGrade(56.0, false, false)).toBe('C');
+    expect(computeRankGrade(40.0, false, false)).toBe('D');
+
+    // Piecewise-linear bar positions line up with Rank tick dividers
+    expect(mapProgressToVisualPct(0)).toBe(0);
+    expect(mapProgressToVisualPct(55)).toBeCloseTo(30, 1);
+    expect(mapProgressToVisualPct(70)).toBeCloseTo(48, 1);
+    expect(mapProgressToVisualPct(82)).toBeCloseTo(66, 1);
+    expect(mapProgressToVisualPct(90)).toBeCloseTo(82, 1);
+    expect(mapProgressToVisualPct(95)).toBeCloseTo(95, 1);
+    expect(mapProgressToVisualPct(100)).toBeCloseTo(100, 1);
+
+    // Simultaneous outer-lane tap note resolves as 'special', inner tap as 'tap'
+    const chart = makeTestChart([
+      { id: 'c1', type: 'tap', lane: 0, timeMs: 1000 },
+      { id: 'c2', type: 'tap', lane: 2, timeMs: 1000 },
+      { id: 't3', type: 'tap', lane: 1, timeMs: 2000 },
+      { id: 'h4', type: 'hold', lane: 3, timeMs: 3000, endTimeMs: 3500 },
+    ]);
+    const engine = new JudgmentEngine(chart);
+    const e1 = engine.handlePointerDown(1, 0, 0, 1000);
+    const e2 = engine.handlePointerDown(2, 2, 2, 1000);
+    expect(e1?.noteVisualKind).toBe('special');
+    expect(e2?.noteVisualKind).toBe('tap');
+
+    // 2 of 5 total judgments PERFECT -> 40% cumulative gameProgressPct
+    expect(engine.getStats().gameProgressPct).toBeCloseTo(40, 1);
   });
 });

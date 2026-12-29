@@ -1,4 +1,4 @@
-import type { LaneIndex, NoteType } from './chart';
+import type { LaneIndex, NoteType, NoteVisualKind, RankGrade } from './chart';
 
 export type JudgmentGrade = 'PERFECT' | 'GREAT' | 'BAD' | 'MISS';
 
@@ -11,6 +11,7 @@ export interface JudgmentEvent {
   lane: LaneIndex;
   noteId: string;
   noteType: NoteType;
+  noteVisualKind: NoteVisualKind;
   phase: 'tap' | 'hold-start' | 'hold-release' | 'slide-start' | 'slide-checkpoint' | 'slide-end';
   combo: number;
   maxCombo: number;
@@ -28,6 +29,10 @@ export interface GameplayStats {
   comboProgressPct: number;
   /** Live current combo divided by total judgable notes (0..100) */
   currentComboPct: number;
+  /** Cumulative performance progress (0..100), crossing Rank tier lines C / B / A / A+ / S */
+  gameProgressPct: number;
+  /** Live dynamic Rank grade computed from current gameplay performance */
+  liveGrade: RankGrade;
   accuracy: number;
   counts: Record<JudgmentGrade, number>;
   fastCount: number;
@@ -41,7 +46,7 @@ export interface GameplayResult extends GameplayStats {
   artist: string;
   difficulty: string;
   level: number;
-  grade: 'S+' | 'S' | 'A' | 'B' | 'C' | 'D';
+  grade: RankGrade;
   fullCombo: boolean;
   allPerfect: boolean;
   isNewBest: boolean;

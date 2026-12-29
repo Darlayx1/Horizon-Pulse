@@ -1,8 +1,12 @@
 import {
   computeTotalJudgments,
+  findSimultaneousNoteIds,
+  resolveNoteVisualKind,
   type ChartData,
   type ChartNote,
   type LaneIndex,
+  type NoteVisualKind,
+  type RankGrade,
   type SlidePoint,
 } from '../types/chart';
 import {
@@ -14,6 +18,29 @@ import {
   type TimingBias,
 } from '../types/gameplay';
 import { evaluateSlideLane, type NoteVisualState } from '../engine3d/NoteRenderer3D';
+
+export const RANK_THRESHOLDS = {
+  C: 55,
+  B: 70,
+  A: 82,
+  'A+': 90,
+  S: 95,
+  'S+': 98,
+} as const;
+
+export function computeRankGrade(
+  accuracy: number,
+  fullCombo = false,
+  allPerfect = false
+): RankGrade {
+  if (allPerfect || (accuracy >= RANK_THRESHOLDS['S+'] && fullCombo)) return 'S+';
+  if (accuracy >= RANK_THRESHOLDS.S) return 'S';
+  if (accuracy >= RANK_THRESHOLDS['A+']) return 'A+';
+  if (accuracy >= RANK_THRESHOLDS.A) return 'A';
+  if (accuracy >= RANK_THRESHOLDS.B) return 'B';
+  if (accuracy >= RANK_THRESHOLDS.C) return 'C';
+  return 'D';
+}
 
 interface ActiveHold {
   note: ChartNote;
@@ -39,13 +66,14 @@ interface ActiveSlide {
  *   - Releasing too early or holding past +155ms after endTimeMs causes MISS & resets combo.
  * - Slide (Geser Lajur): judge start press, smoothly track finger across lanes following Hermite curve,
  *   judge intermediate checkpoints + final lane arrival.
- * - Combo Progress: Max Combo / Total Judgable Notes (reaches 100% on Full Combo), plus Current Combo %.
+ * - Game Progress: Cumulative performance progress (0..100%) crossing Rank thresholds C / B / A / A+ / S.
  */
 export class JudgmentEngine {
   private chart: ChartData;
   private notes: ChartNote[];
   private totalJudgments: number;
   private visualStates = new Map<string, NoteVisualState>();
+  private noteVisualKinds = new Map<string, NoteVisualKind>();
 
   private activeHolds = new Map<string, ActiveHold>();
   private activeSlides = new Map<string, ActiveSlide>();
@@ -78,13 +106,31 @@ export class JudgmentEngine {
     this.maxPossibleComboSum = (this.totalJudgments * (this.totalJudgments + 1)) / 2;
     this.onJudgment = onJudgment;
 
-    for (const n of this.notes) {
+    const simIds = findSimultaneousNoteIds(this.notes);
+    for (let i = 0; i < this.notes.length; i++) {
+      const n = this.notes[i];
       this.visualStates.set(n.id, { status: 'pending' });
+      this.noteVisualKinds.set(n.id, resolveNoteVisualKind(n, simIds.has(n.id), i));
     }
   }
 
   getVisualStates(): Map<string, NoteVisualState> {
     return this.visualStates;
+  }
+
+  /**
+   * Returns active hold / slide lanes for continuous 3D sustain sparks while held.
+   */
+  getActiveSustainLanes(): Array<{ laneFloat: number; kind: NoteVisualKind }> {
+    const out: Array<{ laneFloat: number; kind: NoteVisualKind }> = [];
+    for (const h of this.activeHolds.values()) {
+      out.push({ laneFloat: h.note.lane, kind: 'hold' });
+    }
+    for (const [id, s] of this.activeSlides.entries()) {
+      const vis = this.visualStates.get(id);
+      out.push({ laneFloat: vis?.currentGuideLane ?? s.note.lane, kind: 'slide' });
+    }
+    return out;
   }
 
   getStats(): GameplayStats {
@@ -96,6 +142,13 @@ export class JudgmentEngine {
         ? (this.comboScoreAccum / this.maxPossibleComboSum) * 100_000
         : 0;
     const score = Math.round(accScore + comboBonus);
+    const gameProgressPct = Math.min(100, (this.weightedAccuracySum / this.totalJudgments) * 100);
+    const noBreaksYet = this.counts.BAD === 0 && this.counts.MISS === 0;
+    const liveGrade = computeRankGrade(
+      accuracy,
+      noBreaksYet && this.judgedCount > 0,
+      noBreaksYet && this.counts.GREAT === 0 && this.judgedCount > 0
+    );
 
     return {
       score,
@@ -105,6 +158,8 @@ export class JudgmentEngine {
       judgedCount: this.judgedCount,
       comboProgressPct: Math.min(100, (this.maxCombo / this.totalJudgments) * 100),
       currentComboPct: Math.min(100, (this.combo / this.totalJudgments) * 100),
+      gameProgressPct,
+      liveGrade,
       accuracy,
       counts: { ...this.counts },
       fastCount: this.fastCount,
@@ -116,13 +171,7 @@ export class JudgmentEngine {
     const stats = this.getStats();
     const fullCombo = stats.counts.BAD === 0 && stats.counts.MISS === 0 && stats.maxCombo >= this.totalJudgments;
     const allPerfect = fullCombo && stats.counts.GREAT === 0;
-
-    let grade: GameplayResult['grade'] = 'D';
-    if (allPerfect || (stats.accuracy >= 98 && fullCombo)) grade = 'S+';
-    else if (stats.accuracy >= 95) grade = 'S';
-    else if (stats.accuracy >= 88) grade = 'A';
-    else if (stats.accuracy >= 78) grade = 'B';
-    else if (stats.accuracy >= 65) grade = 'C';
+    const grade = computeRankGrade(stats.accuracy, fullCombo, allPerfect);
 
     return {
       ...stats,
@@ -450,6 +499,9 @@ export class JudgmentEngine {
       lane,
       noteId: note.id,
       noteType: note.type,
+      noteVisualKind:
+        this.noteVisualKinds.get(note.id) ??
+        (note.type === 'hold' ? 'hold' : note.type === 'slide' ? 'slide' : 'tap'),
       phase,
       combo: this.combo,
       maxCombo: this.maxCombo,

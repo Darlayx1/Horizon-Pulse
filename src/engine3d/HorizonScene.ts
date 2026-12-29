@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { BIOMES, type BiomeConfig } from '../data/biomes';
-import type { BiomeId, ChartNote, LaneIndex } from '../types/chart';
+import type { BiomeId, ChartNote, LaneIndex, NoteVisualKind } from '../types/chart';
 import type { GraphicsQuality, JudgmentGrade } from '../types/gameplay';
 import { SkyAndAtmosphere } from './SkyAndAtmosphere';
 import { WorldBuilder } from './WorldBuilder';
 import { HighwayTrack, HIGHWAY_WIDTH, PERFECT_LINE_Z, laneToX } from './HighwayTrack';
 import { NoteRenderer3D, type NoteVisualState } from './NoteRenderer3D';
+import { PostProcessingPipeline } from './PostProcessing';
 
 export type SceneMode = 'menu' | 'gameplay' | 'editor';
 
@@ -13,10 +14,12 @@ export class HorizonScene {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private postFX: PostProcessingPipeline;
 
   private ambientLight: THREE.AmbientLight;
   private hemiLight: THREE.HemisphereLight;
   private dirLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
   private fog: THREE.FogExp2;
 
   private sky: SkyAndAtmosphere;
@@ -29,7 +32,7 @@ export class HorizonScene {
   private lastRaf = 0;
   private rafId = 0;
   private worldSpeed = 16;
-  private currentBiomeId: BiomeId = 'sunlit-morning';
+  private currentBiomeId: BiomeId = 'sakura-breeze';
   private onFrameCallback: ((dt: number, beatEnergy: number) => void) | null = null;
   private getBeatEnergyFn: (() => number) | null = null;
 
@@ -41,27 +44,34 @@ export class HorizonScene {
       alpha: false,
     });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
-    this.fog = new THREE.FogExp2('#d9eef8', 0.0062);
+    this.fog = new THREE.FogExp2('#eab6a8', 0.0049);
     this.scene.fog = this.fog;
 
-    // Landscape-first 3D perspective camera tilted forward looking down the 4-lane highway
-    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / Math.max(1, window.innerHeight), 0.2, 280);
-    this.camera.position.set(0, 6.2, 8.2);
-    this.camera.lookAt(0, 1.35, -18);
+    // Landscape-first 3D perspective camera looking down the 4-lane highway toward Mt. Fuji
+    this.camera = new THREE.PerspectiveCamera(
+      50,
+      window.innerWidth / Math.max(1, window.innerHeight),
+      0.2,
+      300
+    );
+    this.camera.position.set(0, 6.15, 8.2);
+    this.camera.lookAt(0, 1.45, -19);
 
-    // Rich 3-point daylight/twilight lighting rig
-    this.ambientLight = new THREE.AmbientLight('#fff7e8', 0.68);
-    this.hemiLight = new THREE.HemisphereLight('#8fd2ff', '#5f8b4d', 0.78);
-    this.dirLight = new THREE.DirectionalLight('#fff4d6', 1.55);
-    this.dirLight.position.set(22, 34, 18);
-    this.scene.add(this.ambientLight, this.hemiLight, this.dirLight);
+    // Rich 4-point Golden Hour lighting rig (ambient + hemisphere + key sun + horizon specular rim)
+    this.ambientLight = new THREE.AmbientLight('#ffd9cc', 0.62);
+    this.hemiLight = new THREE.HemisphereLight('#f5aac8', '#4a3d52', 0.82);
+    this.dirLight = new THREE.DirectionalLight('#ffba73', 1.85);
+    this.dirLight.position.set(-24, 22, 16);
+    this.rimLight = new THREE.DirectionalLight('#ffd59c', 0.72);
+    this.rimLight.position.set(-18, 12, -85);
+    this.scene.add(this.ambientLight, this.hemiLight, this.dirLight, this.rimLight);
 
     // Subsystems
-    const particleCount = quality === 'high' ? 200 : quality === 'balanced' ? 140 : 75;
+    const particleCount = quality === 'high' ? 210 : quality === 'balanced' ? 150 : 85;
     this.sky = new SkyAndAtmosphere(particleCount);
     this.world = new WorldBuilder();
     this.highway = new HighwayTrack();
@@ -69,7 +79,11 @@ export class HorizonScene {
 
     this.scene.add(this.sky.group, this.world.group, this.highway.group, this.notes.group);
 
-    this.applyBiome('sunlit-morning');
+    // Selective HDR Bloom pipeline
+    this.postFX = new PostProcessingPipeline(this.renderer, this.scene, this.camera, quality);
+
+    // Start in the flagship Sakura Golden Hour biome
+    this.applyBiome('sakura-breeze');
     this.applyQuality(quality);
     this.handleResize();
 
@@ -102,12 +116,13 @@ export class HorizonScene {
   applyQuality(quality: GraphicsQuality): void {
     const maxDpr = quality === 'high' ? 2.0 : quality === 'balanced' ? 1.5 : 1.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.postFX.setQuality(quality);
     this.handleResize();
   }
 
   applyBiome(biomeId: BiomeId): void {
     this.currentBiomeId = biomeId;
-    const biome: BiomeConfig = BIOMES[biomeId] ?? BIOMES['sunlit-morning'];
+    const biome: BiomeConfig = BIOMES[biomeId] ?? BIOMES['sakura-breeze'];
 
     this.fog.color.set(biome.fogColor);
     this.fog.density = biome.fogDensity;
@@ -120,13 +135,21 @@ export class HorizonScene {
     this.dirLight.color.set(biome.dirLightColor);
     this.dirLight.intensity = biome.dirLightIntensity;
     this.dirLight.position.set(
+      biome.sunPosition[0] * 0.55,
+      Math.max(15, biome.sunPosition[1]),
+      22
+    );
+    this.rimLight.color.set(biome.rimLightColor);
+    this.rimLight.intensity = biome.rimLightIntensity;
+    this.rimLight.position.set(
       biome.sunPosition[0] * 0.45,
-      Math.max(16, biome.sunPosition[1]),
-      18
+      Math.max(9, biome.sunPosition[1] * 0.65),
+      -90
     );
 
     this.sky.applyBiome(biome);
     this.world.applyBiome(biome);
+    this.highway.applyBiome(biome);
     this.syncCssBiomeTokens(biome);
   }
 
@@ -147,8 +170,16 @@ export class HorizonScene {
     this.highway.setLanePressed(lane, pressed);
   }
 
-  triggerHitBurst(lane: number, grade: JudgmentGrade): void {
-    this.highway.triggerHitBurst(lane, grade);
+  triggerHitBurst(
+    lane: number,
+    grade: JudgmentGrade,
+    noteKind: NoteVisualKind = 'tap'
+  ): void {
+    this.highway.triggerHitBurst(lane, grade, noteKind);
+  }
+
+  emitSustainSpark(laneFloat: number, noteKind: NoteVisualKind): void {
+    this.highway.emitSustainSpark(laneFloat, noteKind);
   }
 
   /**
@@ -190,22 +221,21 @@ export class HorizonScene {
 
       // Subtle organic camera life in menu vs rock-steady precision in gameplay
       if (this.mode === 'menu') {
-        this.camera.position.x = Math.sin(this.elapsed * 0.35) * 0.75;
-        this.camera.position.y = 6.35 + Math.sin(this.elapsed * 0.52) * 0.16;
-        this.camera.lookAt(0, 1.55, -20);
+        this.camera.position.x = Math.sin(this.elapsed * 0.32) * 0.68;
+        this.camera.position.y = 6.35 + Math.sin(this.elapsed * 0.48) * 0.14;
+        this.camera.lookAt(0, 1.35, -19.5);
       } else {
-        // Rock-steady horizontal alignment for pinpoint touch reading, tiny horizon breathe
         this.camera.position.x = 0;
-        this.camera.position.y = 6.15 + beatEnergy * 0.06;
-        this.camera.lookAt(0, 1.25, -18.5);
+        this.camera.position.y = 6.25 + beatEnergy * 0.05;
+        this.camera.lookAt(0, 1.15, -18.5);
       }
 
-      const activeSpeed = this.mode === 'menu' ? 11 : this.worldSpeed;
+      const activeSpeed = this.mode === 'menu' ? 10.5 : this.worldSpeed;
       this.sky.update(dt, this.elapsed, beatEnergy, activeSpeed);
       this.world.update(dt, activeSpeed);
-      this.highway.update(dt, beatEnergy);
+      this.highway.update(dt, beatEnergy, activeSpeed);
 
-      this.renderer.render(this.scene, this.camera);
+      this.postFX.render();
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -222,6 +252,7 @@ export class HorizonScene {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleResize);
     this.notes.clear();
+    this.postFX.dispose();
     this.renderer.dispose();
   }
 
@@ -231,20 +262,20 @@ export class HorizonScene {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.updateCameraForViewport();
+    this.postFX.setSize(w, h);
   };
 
   private updateCameraForViewport(): void {
     const aspect = this.camera.aspect;
-    // Dynamically adjust FOV so the 4-lane highway fills an ideal ergonomic width on both 20:9 phones and 4:3 tablets
     if (aspect > 1.95) {
-      this.camera.fov = 47;
-      this.camera.position.z = 8.4;
+      this.camera.fov = 48;
+      this.camera.position.z = 9.5;
     } else if (aspect < 1.45) {
-      this.camera.fov = 56;
-      this.camera.position.z = 9.0;
+      this.camera.fov = 57;
+      this.camera.position.z = 10.2;
     } else {
-      this.camera.fov = 51;
-      this.camera.position.z = 8.6;
+      this.camera.fov = 52;
+      this.camera.position.z = 9.75;
     }
     this.camera.updateProjectionMatrix();
   }

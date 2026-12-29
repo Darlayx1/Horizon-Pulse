@@ -1,5 +1,9 @@
 export type NoteType = 'tap' | 'hold' | 'slide';
 
+export type NoteVisualKind = 'tap' | 'special' | 'hold' | 'slide';
+
+export type RankGrade = 'S+' | 'S' | 'A+' | 'A' | 'B' | 'C' | 'D';
+
 export type LaneIndex = 0 | 1 | 2 | 3;
 
 export type BiomeId =
@@ -23,6 +27,8 @@ export interface ChartNote {
   endTimeMs?: number;
   /** Ordered control points for 'slide' notes (minimum 2 points: start -> end) */
   points?: SlidePoint[];
+  /** Optional explicit flag for Flick/Special cyan arrow note styling */
+  special?: boolean;
 }
 
 export interface ChartData {
@@ -103,7 +109,7 @@ export interface ScoreRecord {
   bestAccuracy: number;
   bestMaxCombo: number;
   bestProgressPct: number;
-  grade: 'S+' | 'S' | 'A' | 'B' | 'C' | 'D';
+  grade: RankGrade;
   fullCombo: boolean;
   allPerfect: boolean;
   updatedAt: number;
@@ -123,4 +129,53 @@ export function computeTotalJudgments(notes: ChartNote[]): number {
     else if (n.type === 'slide') total += Math.max(2, n.points?.length ?? 2);
   }
   return total;
+}
+
+/**
+ * Returns the set of note IDs participating in simultaneous multi-lane chords (|tA - tB| <= 1.5ms).
+ */
+export function findSimultaneousNoteIds(notes: ChartNote[]): Set<string> {
+  const simIds = new Set<string>();
+  const sorted = [...notes].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+  let i = 0;
+  while (i < sorted.length) {
+    let j = i + 1;
+    while (j < sorted.length && Math.abs(sorted[j].timeMs - sorted[i].timeMs) <= 1.5) {
+      j++;
+    }
+    if (j - i >= 2) {
+      let minL = 4;
+      let maxL = -1;
+      for (let k = i; k < j; k++) {
+        if (sorted[k].lane < minL) minL = sorted[k].lane;
+        if (sorted[k].lane > maxL) maxL = sorted[k].lane;
+      }
+      if (maxL > minL) {
+        for (let k = i; k < j; k++) simIds.add(sorted[k].id);
+      }
+    }
+    i = j;
+  }
+  return simIds;
+}
+
+/**
+ * Deterministically resolves a note's high-contrast 3D visual style:
+ * - 'tap': Golden beveled 3D prism
+ * - 'special': Cyan neon beveled prism with upward directional chevron arrows
+ * - 'hold': Golden beveled head + luminous gold translucent ribbon
+ * - 'slide': Pink-magenta neon curved ribbon + luminous guide orb
+ */
+export function resolveNoteVisualKind(
+  note: ChartNote,
+  isSimultaneous: boolean,
+  ordinalIndex: number
+): NoteVisualKind {
+  if (note.type === 'hold') return 'hold';
+  if (note.type === 'slide') return 'slide';
+  if (note.special) return 'special';
+  if ((note.lane === 0 || note.lane === 3) && (isSimultaneous || ordinalIndex % 4 === 0)) {
+    return 'special';
+  }
+  return 'tap';
 }

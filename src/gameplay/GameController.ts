@@ -9,7 +9,8 @@ export interface GameplayCallbacks {
   onHudUpdate: (
     stats: ReturnType<JudgmentEngine['getStats']>,
     songTimeMs: number,
-    durationMs: number
+    durationMs: number,
+    spectrumBars: Float32Array
   ) => void;
   onJudgment: (ev: JudgmentEvent) => void;
   onFinished: (result: GameplayResult) => void;
@@ -30,6 +31,10 @@ export class GameController {
   private paused = false;
   private finished = false;
   private startFromMs = 0;
+
+  // Pre-allocated real-time audio spectrum buffer (zero GC per frame)
+  private spectrumBars = new Float32Array(22);
+  private sustainSparkAccum = 0;
 
   constructor(
     scene: HorizonScene,
@@ -56,6 +61,8 @@ export class GameController {
     this.running = true;
     this.paused = false;
     this.finished = false;
+    this.sustainSparkAccum = 0;
+    this.spectrumBars.fill(0);
 
     this.scene.applyBiome(chart.biome);
     this.scene.setMode('gameplay');
@@ -92,7 +99,7 @@ export class GameController {
     this.audio.play(leadInStart, 1.0);
 
     this.scene.setFrameHooks(
-      () => this.onFrame(),
+      (dt) => this.onFrame(dt),
       () => this.audio.getBeatEnergy()
     );
   }
@@ -135,21 +142,33 @@ export class GameController {
   }
 
   private getEffectiveSongTimeMs(): number {
-    // Combine chart offset + user hardware latency offset
     const totalOffset = (this.chart?.offsetMs ?? 0) + this.settings.audioOffsetMs;
     return this.audio.getCurrentTimeMs() - totalOffset;
   }
 
-  private onFrame(): void {
+  private onFrame(dt: number): void {
     if (!this.running || this.paused || this.finished || !this.judgment || !this.chart) return;
     const songTimeMs = this.getEffectiveSongTimeMs();
 
     this.judgment.update(songTimeMs);
     this.scene.updateNotes(songTimeMs, this.judgment.getVisualStates());
 
+    // Emit lightweight continuous sparks (~18 Hz) while actively holding Hold/Slide ribbons
+    this.sustainSparkAccum += dt;
+    if (this.sustainSparkAccum >= 0.055) {
+      this.sustainSparkAccum = 0;
+      const sustains = this.judgment.getActiveSustainLanes();
+      for (const s of sustains) {
+        this.scene.emitSustainSpark(s.laneFloat, s.kind);
+      }
+    }
+
+    // Update real-time FFT spectrum bars for HUD mini audio visualizer
+    this.audio.getSpectrumBars(this.spectrumBars);
+
     const stats = this.judgment.getStats();
     const durationMs = Math.max(this.chart.durationMs, this.audio.getDurationMs());
-    this.cb.onHudUpdate(stats, songTimeMs, durationMs);
+    this.cb.onHudUpdate(stats, songTimeMs, durationMs, this.spectrumBars);
 
     if (this.judgment.isFinished(songTimeMs, durationMs)) {
       this.finished = true;
@@ -162,8 +181,8 @@ export class GameController {
   }
 
   private handleJudgmentFeedback(ev: JudgmentEvent): void {
-    // 1. 3D hit burst effect
-    this.scene.triggerHitBurst(ev.lane, ev.grade);
+    // 1. Color-matched 3D hit burst effect & sparks
+    this.scene.triggerHitBurst(ev.lane, ev.grade, ev.noteVisualKind);
 
     // 2. Crisp procedural hitsound
     const soundKind =

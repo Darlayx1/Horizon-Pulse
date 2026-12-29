@@ -214,6 +214,34 @@ export class AudioEngine {
     return sum / (count * 255);
   }
 
+  /**
+   * Fills a pre-allocated Float32Array with smoothed logarithmic frequency bars [0..1]
+   * for the real-time HUD Audio Visualizer (zero per-frame heap allocation).
+   */
+  getSpectrumBars(out: Float32Array): void {
+    const n = out.length;
+    if (!this.playing || !this.analyser || !this.freqBins) {
+      for (let i = 0; i < n; i++) out[i] *= 0.84;
+      return;
+    }
+    this.analyser.getByteFrequencyData(this.freqBins);
+    const binCount = this.freqBins.length; // 128 bins
+    const usableBins = Math.floor(binCount * 0.74);
+    for (let i = 0; i < n; i++) {
+      const start = Math.floor(Math.pow(i / n, 1.4) * usableBins);
+      const end = Math.max(start + 1, Math.floor(Math.pow((i + 1) / n, 1.4) * usableBins));
+      let peak = 0;
+      for (let b = start; b < end && b < binCount; b++) {
+        const v = this.freqBins[b];
+        if (v > peak) peak = v;
+      }
+      // Subtle bell curve weighting so mid-high bars stay lively alongside bass
+      const target = Math.min(1, (peak / 255) * 1.18);
+      const rate = target > out[i] ? 0.56 : 0.22;
+      out[i] += (target - out[i]) * rate;
+    }
+  }
+
   private stopSourceOnly(): void {
     if (this.currentSource) {
       try {

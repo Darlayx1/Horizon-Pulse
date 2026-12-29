@@ -41,8 +41,8 @@ class HorizonPulseApp {
 
   private songs: SongListItem[] = [];
   private scores: Record<string, ScoreRecord> = {};
-  private selectedSongId = 'sunlit-morning';
-  private selectedDiff: 'normal' | 'hard' | 'custom' = 'normal';
+  private selectedSongId = 'sakura-drift';
+  private selectedDiff: 'normal' | 'hard' | 'custom' = 'hard';
 
   private gameController: GameController | null = null;
   private activeHud: GameplayHUD | null = null;
@@ -302,8 +302,8 @@ class HorizonPulseApp {
       this.audio,
       this.settings,
       {
-        onHudUpdate: (stats, songTimeMs, durationMs) => {
-          this.activeHud?.updateStats(stats, songTimeMs, durationMs);
+        onHudUpdate: (stats, songTimeMs, durationMs, spectrumBars) => {
+          this.activeHud?.updateStats(stats, songTimeMs, durationMs, spectrumBars);
         },
         onJudgment: (ev) => {
           this.activeHud?.showJudgment(ev);
