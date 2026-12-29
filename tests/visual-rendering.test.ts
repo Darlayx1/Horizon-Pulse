@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { computeEffectivePixelRatio } from '../src/engine3d/HorizonScene';
-import { LANE_WIDTH } from '../src/engine3d/HighwayTrack';
-import { NOTE_DIMENSIONS } from '../src/engine3d/NoteRenderer3D';
+import { LANE_WIDTH, PERFECT_LINE_Z } from '../src/engine3d/HighwayTrack';
+import {
+  computeHoldRenderBounds,
+  computeSlideRenderState,
+  NOTE_DIMENSIONS,
+} from '../src/engine3d/NoteRenderer3D';
 import { detectDefaultQuality } from '../src/storage/settings';
 
 describe('computeEffectivePixelRatio (High-Res DPR Scaling)', () => {
@@ -37,6 +41,51 @@ describe('NOTE_DIMENSIONS (Wider & Thicker Note Proportions)', () => {
     expect(NOTE_DIMENSIONS.height).toBeGreaterThanOrEqual(0.2);
     expect(NOTE_DIMENSIONS.holdRibbonWidth).toBeGreaterThanOrEqual(1.28);
     expect(NOTE_DIMENSIONS.slideRibbonHalfWidth * 2).toBeGreaterThanOrEqual(1.34);
+  });
+});
+
+describe('Pink Slide & Golden Hold Ribbon Clipping (Zero Overshoot)', () => {
+  it('clips active pink Slide ribbon strictly at PERFECT_LINE_Z and hides ribbon once tail passes judgment line', () => {
+    // Mid-slide: head passed far past judgment line (+18), tail still approaching (-12)
+    const activeMid = computeSlideRenderState(18, -12, 'active', 2.2);
+    expect(activeMid.clipZ).toBe(PERFECT_LINE_Z);
+    expect(activeMid.ribbonVisible).toBe(true);
+    expect(activeMid.headVisible).toBe(false);
+    expect(activeMid.tailVisible).toBe(true);
+    expect(activeMid.guideOrbVisible).toBe(true);
+
+    // End of active slide: tail reached/crossed judgment line (+0.02) -> ribbon MUST hide so zero overshoot!
+    const activeEnd = computeSlideRenderState(24, 0.02, 'active', 2.2);
+    expect(activeEnd.clipZ).toBe(PERFECT_LINE_Z);
+    expect(activeEnd.ribbonVisible).toBe(false);
+
+    // Missed slide: head passed far beyond cullBehindZ (+12), tail still approaching (-4)
+    const missedMid = computeSlideRenderState(12, -4, 'missed', 2.2);
+    expect(missedMid.clipZ).toBe(2.2);
+    expect(missedMid.ribbonVisible).toBe(true);
+    expect(missedMid.headVisible).toBe(false);
+    expect(missedMid.guideOrbVisible).toBe(false);
+
+    // Missed slide completely behind camera
+    const missedGone = computeSlideRenderState(16, 2.3, 'missed', 2.2);
+    expect(missedGone.ribbonVisible).toBe(false);
+    expect(missedGone.tailVisible).toBe(false);
+  });
+
+  it('clamps active and missed golden Hold ribbons cleanly without extending past judgment or camera', () => {
+    const activeHold = computeHoldRenderBounds(10, -8, 'active', 2.2);
+    expect(activeHold.headZ).toBe(PERFECT_LINE_Z);
+    expect(activeHold.bodyLen).toBeCloseTo(8, 3);
+    expect(activeHold.bodyVisible).toBe(true);
+    expect(activeHold.headVisible).toBe(false);
+
+    const activeHoldDone = computeHoldRenderBounds(12, 0.1, 'active', 2.2);
+    expect(activeHoldDone.bodyVisible).toBe(false);
+
+    const missedHold = computeHoldRenderBounds(9, -3, 'missed', 2.2);
+    expect(missedHold.headZ).toBe(2.2);
+    expect(missedHold.headVisible).toBe(false);
+    expect(missedHold.bodyLen).toBeCloseTo(5.2, 3);
   });
 });
 

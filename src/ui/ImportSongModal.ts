@@ -1,15 +1,16 @@
 import { BIOME_LIST } from '../data/biomes';
-import {
-  analyzeAudioBuffer,
-  generateAutoChartDraft,
-} from '../audio/AudioAnalyzer';
+import { extractDeepAudioFeatures } from '../audio/AudioAnalyzer';
 import type { AudioEngine } from '../audio/AudioEngine';
+import {
+  composeAiChartFromFeatures,
+  createAiConfigForDifficulty,
+} from '../editor/AiChartComposer';
 import {
   computeTotalJudgments,
   type BiomeId,
   type CustomSongRecord,
 } from '../types/chart';
-import type { AudioAnalysisResult } from '../types/editor';
+import type { AiDifficulty, DeepAudioFeatures } from '../types/editor';
 
 export interface ImportSongModalCallbacks {
   onImported: (record: CustomSongRecord, openEditor: boolean) => Promise<void>;
@@ -22,7 +23,7 @@ export function openImportSongModal(
   cb: ImportSongModalCallbacks
 ): () => void {
   let selectedFile: File | null = null;
-  let analysis: AudioAnalysisResult | null = null;
+  let features: DeepAudioFeatures | null = null;
   let durationMs = 0;
 
   const overlay = document.createElement('div');
@@ -62,11 +63,12 @@ export function openImportSongModal(
               ${BIOME_LIST.map((b) => `<option value="${b.id}">${b.name}</option>`).join('')}
             </select>
           </label>
-          <label class="field-label">Chart Awal
+          <label class="field-label">Chart Awal (AI Architect)
             <select id="imp-draft" class="input-compact">
-              <option value="standard" selected>Auto-Chart Standar (Bisa Diedit)</option>
-              <option value="relaxed">Auto-Chart Santai</option>
-              <option value="intense">Auto-Chart Intens</option>
+              <option value="easy">AI Easy (Santai & Mengalir)</option>
+              <option value="normal" selected>AI Normal (Seimbang & Musikal)</option>
+              <option value="hard">AI Hard (Dinamis & Berpola)</option>
+              <option value="expert">AI Expert (Cepat & Artistik)</option>
               <option value="empty">Kosong (Susun Manual dari Nol)</option>
             </select>
           </label>
@@ -110,7 +112,7 @@ export function openImportSongModal(
     if (!file) return;
     selectedFile = file;
     fileLabel.textContent = `🎵 ${file.name}`;
-    statusEl.textContent = 'Mendekode audio & menganalisis BPM + Offset...';
+    statusEl.textContent = 'Mendekode audio & menganalisis spektrum melodi + BPM...';
     btnEditor.disabled = true;
     btnPlay.disabled = true;
 
@@ -118,18 +120,18 @@ export function openImportSongModal(
       const tempKey = `import-preview-${Date.now()}`;
       const decoded = await audio.loadFromBlob(tempKey, file);
       durationMs = Math.round(decoded.duration * 1000);
-      analysis = analyzeAudioBuffer(decoded);
+      features = extractDeepAudioFeatures(decoded);
 
       const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
       titleIn.value = cleanTitle || 'Lagu Impor';
-      bpmIn.value = String(analysis.estimatedBpm);
-      offsetIn.value = String(analysis.estimatedOffsetMs);
+      bpmIn.value = String(features.estimatedBpm);
+      offsetIn.value = String(features.estimatedOffsetMs);
 
       formEl.style.opacity = '1';
       formEl.style.pointerEvents = 'auto';
       btnEditor.disabled = false;
       btnPlay.disabled = false;
-      statusEl.textContent = `Siap! Durasi ${(durationMs / 1000).toFixed(1)} dtk • Deteksi ~${analysis.estimatedBpm} BPM (Offset ${analysis.estimatedOffsetMs}ms).`;
+      statusEl.textContent = `Siap! Durasi ${(durationMs / 1000).toFixed(1)} dtk • Deteksi ~${features.estimatedBpm} BPM (Offset ${features.estimatedOffsetMs}ms • ${features.sections.length} segmen).`;
     } catch {
       statusEl.textContent = 'Gagal membaca berkas audio. Pastikan format didukung oleh browser (MP3/WAV/OGG/M4A).';
       selectedFile = null;
@@ -144,12 +146,17 @@ export function openImportSongModal(
     const bpm = Math.max(40, Math.min(300, parseFloat(bpmIn.value) || 120));
     const offsetMs = Math.round(parseFloat(offsetIn.value) || 0);
     const biome = biomeSel.value as BiomeId;
-    const draftMode = draftSel.value as 'relaxed' | 'standard' | 'intense' | 'empty';
+    const draftMode = draftSel.value as AiDifficulty | 'empty';
 
-    const notes =
-      draftMode !== 'empty' && analysis
-        ? generateAutoChartDraft(analysis, bpm, offsetMs, draftMode)
-        : [];
+    const aiRes =
+      draftMode !== 'empty' && features
+        ? composeAiChartFromFeatures(features, {
+            bpm,
+            offsetMs,
+            config: createAiConfigForDifficulty(draftMode),
+          })
+        : null;
+    const notes = aiRes ? aiRes.notes : [];
 
     const coverMap: Record<BiomeId, string> = {
       'sunlit-morning': './covers/sunlit-morning.jpg',
@@ -178,8 +185,8 @@ export function openImportSongModal(
         songId: id,
         title,
         artist,
-        difficulty: 'Custom',
-        level: draftMode === 'intense' ? 8 : draftMode === 'relaxed' ? 3 : 5,
+        difficulty: aiRes ? aiRes.suggestedDifficulty : 'Custom',
+        level: aiRes ? aiRes.suggestedLevel : 5,
         bpm,
         offsetMs,
         durationMs,

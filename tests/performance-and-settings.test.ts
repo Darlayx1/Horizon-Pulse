@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   computeEffectivePixelRatio,
+  createAdaptivePerfGuardState,
   shouldUseUnlockedScheduler,
   snapToStandardHz,
+  stepAdaptivePerfGuard,
   stepFractionalPacer,
 } from '../src/engine3d/HorizonScene';
 import { JudgmentEngine, mirrorChartData } from '../src/gameplay/JudgmentEngine';
@@ -387,5 +389,89 @@ describe('Hybrid High-Frequency Render Scheduler & Fractional Pacer', () => {
         value: prevStorage,
       });
     }
+  });
+});
+
+describe('Long-Session Stability: AdaptivePerfGuard, Zero-GC Stats & Input Cleanup', () => {
+  it('demotes unlocked scheduler to VSync and then relieves bloom/shadows under sustained lag, ignoring brief spikes', () => {
+    const state = createAdaptivePerfGuardState();
+
+    // Brief 400ms hitch must NOT trigger demotion
+    for (let i = 0; i < 12; i++) {
+      const res = stepAdaptivePerfGuard(state, 35, 33, 'unlocked');
+      expect(res.changed).toBe(false);
+      expect(res.demoteToVsync).toBe(false);
+    }
+
+    // Recovery back to smooth 8.3ms frames drains slowAccumMs cleanly
+    for (let i = 0; i < 30; i++) {
+      stepAdaptivePerfGuard(state, 8.3, 16, 'unlocked');
+    }
+    expect(state.slowAccumMs).toBe(0);
+    expect(state.tier).toBe(0);
+
+    // Sustained lag > 1500ms in unlocked mode -> Stage 1: demote to VSync
+    let stage1Triggered = false;
+    for (let i = 0; i < 60; i++) {
+      const res = stepAdaptivePerfGuard(state, 34, 33, 'unlocked');
+      if (res.changed) {
+        stage1Triggered = true;
+        expect(res.demoteToVsync).toBe(true);
+        expect(res.suppressBloom).toBe(false);
+        break;
+      }
+    }
+    expect(stage1Triggered).toBe(true);
+    expect(state.tier).toBe(1);
+
+    // Continued sustained lag even on VSync (after cooldown) -> Stage 2: suppress bloom + 30Hz shadows
+    let stage2Triggered = false;
+    for (let i = 0; i < 120; i++) {
+      const res = stepAdaptivePerfGuard(state, 36, 33, 'vsync');
+      if (res.changed) {
+        stage2Triggered = true;
+        expect(res.suppressBloom).toBe(true);
+        expect(res.shadowIntervalMs).toBeGreaterThanOrEqual(33);
+        break;
+      }
+    }
+    expect(stage2Triggered).toBe(true);
+    expect(state.tier).toBe(2);
+  });
+
+  it('fills pre-allocated GameplayStats cleanly via updateTick + fillStats', () => {
+    const chart = makeDenseChart(80);
+    const engine = new JudgmentEngine(chart);
+    const buf = engine.getStats();
+
+    engine.updateTick(chart.durationMs);
+    engine.fillStats(buf);
+
+    expect(buf.judgedCount).toBe(buf.totalJudgments);
+    expect(buf.counts.MISS).toBe(buf.totalJudgments);
+  });
+
+  it('releases stuck lane presses cleanly via releaseAllInputs', async () => {
+    const { TouchInputController } = await import('../src/gameplay/TouchInputController');
+    const laneState = [false, false, false, false];
+    const mockTarget = {
+      getBoundingClientRect: () => ({ left: 0, width: 1000, top: 0, height: 500, right: 1000, bottom: 500 }),
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as HTMLElement;
+
+    const ctrl = new TouchInputController(mockTarget, {
+      getHighwayBounds: () => ({ leftNorm: 0.2, rightNorm: 0.8 }),
+      onDown() {},
+      onMove() {},
+      onUp() {},
+      onLanePressVisual(lane, pressed) {
+        laneState[lane] = pressed;
+      },
+    });
+    laneState[0] = true;
+    laneState[2] = true;
+    ctrl.releaseAllInputs(false);
+    expect(laneState).toEqual([false, false, false, false]);
   });
 });

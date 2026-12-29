@@ -266,7 +266,7 @@
 
 .inspector-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
   padding: 6px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -275,15 +275,28 @@
 
 .insp-tab {
   min-height: 30px;
+  padding: 0 4px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.05);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-muted);
 }
 
 .insp-tab.active {
   background: var(--accent);
+  color: #ffffff;
+}
+
+.insp-tab-ai {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.insp-tab-ai.active {
+  background: linear-gradient(135deg, #0ea5e9, #8b5cf6);
+  border-color: rgba(255, 255, 255, 0.35);
   color: #ffffff;
 }
 
@@ -306,6 +319,11 @@
   gap: 7px;
 }
 
+.insp-card-ai {
+  background: linear-gradient(160deg, rgba(14, 165, 233, 0.12), rgba(139, 92, 246, 0.1));
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
 .insp-row-head {
   display: flex;
   align-items: center;
@@ -320,6 +338,120 @@
   font-size: 11px;
   color: var(--text-subtle);
   line-height: 1.35;
+}
+
+.ai-diff-pills {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+}
+
+.ai-diff-pill {
+  min-height: 28px;
+  padding: 2px 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.ai-diff-pill.diff-easy.active { background: rgba(16, 185, 129, 0.34); border-color: #34d399; color: #ecfdf5; }
+.ai-diff-pill.diff-normal.active { background: rgba(14, 165, 233, 0.36); border-color: #38bdf8; color: #f0f9ff; }
+.ai-diff-pill.diff-hard.active { background: rgba(245, 158, 11, 0.36); border-color: #fbbf24; color: #fffbeb; }
+.ai-diff-pill.diff-expert.active { background: rgba(244, 63, 94, 0.36); border-color: #fb7185; color: #fff1f2; }
+.ai-diff-pill.diff-master.active { background: rgba(168, 85, 247, 0.42); border-color: #c084fc; color: #faf5ff; }
+
+.ai-mix-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ai-scope-pills {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.ai-scope-pill {
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.ai-scope-pill.active {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.ai-cta-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+
+.ai-btn-generate {
+  min-height: 38px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #0ea5e9, #7c3aed);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: 0 6px 18px rgba(14, 165, 233, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.ai-btn-generate:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.ai-section-bar {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.ai-sec-seg {
+  height: 100%;
+  min-width: 3px;
+  border-right: 1px solid rgba(10, 21, 34, 0.55);
+}
+.ai-sec-seg:last-child { border-right: none; }
+.ai-sec-seg.sec-intro { background: #64748b; }
+.ai-sec-seg.sec-verse { background: #38bdf8; }
+.ai-sec-seg.sec-buildup { background: #f59e0b; }
+.ai-sec-seg.sec-chorus { background: #f43f5e; }
+.ai-sec-seg.sec-bridge { background: #a855f7; }
+.ai-sec-seg.sec-outro { background: #475569; }
+
+.ai-sec-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  font-size: 9.5px;
+  color: var(--text-subtle);
+}
+
+.ai-sec-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  margin-right: 3px;
+  vertical-align: middle;
 }
 
 .stepper-grid {
@@ -420,7 +552,7 @@
 
 @media (max-width: 740px) {
   .editor-body {
-    grid-template-columns: 132px 1fr 196px;
+    grid-template-columns: 132px 1fr 212px;
   }
   .editor-song-sub {
     display: none;

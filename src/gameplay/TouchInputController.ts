@@ -78,6 +78,7 @@ export class TouchInputController {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('resize', this.handleViewportResize);
     window.addEventListener('orientationchange', this.handleViewportResize);
+    window.addEventListener('blur', this.handleWindowBlur);
   }
 
   detach(): void {
@@ -91,11 +92,34 @@ export class TouchInputController {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('resize', this.handleViewportResize);
     window.removeEventListener('orientationchange', this.handleViewportResize);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    this.releaseAllInputs(false);
+  }
+
+  /**
+   * Releases all currently held pointers and keys so lanePressed visuals & bloom can never get stuck.
+   */
+  releaseAllInputs(notifyUp = true): void {
+    if (notifyUp) {
+      for (const [pid, lane] of this.pointerLane.entries()) {
+        this.cb.onUp(pid, lane);
+      }
+      for (const code of this.keyDown) {
+        const lane = this.keyToLane.get(code);
+        if (lane !== undefined) {
+          this.cb.onUp(10_000 + lane, lane);
+        }
+      }
+    }
     this.pointerLane.clear();
     this.keyDown.clear();
     this.laneRefCount.fill(0);
     for (let l = 0; l < 4; l++) this.cb.onLanePressVisual(l as LaneIndex, false);
   }
+
+  private handleWindowBlur = (): void => {
+    this.releaseAllInputs(true);
+  };
 
   private handleViewportResize = (): void => {
     this.refreshLayout();
@@ -139,6 +163,12 @@ export class TouchInputController {
   private handlePointerMove = (e: PointerEvent): void => {
     const prevLane = this.pointerLane.get(e.pointerId);
     if (prevLane === undefined) return;
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      this.pointerLane.delete(e.pointerId);
+      this.decLane(prevLane);
+      this.cb.onUp(e.pointerId, prevLane);
+      return;
+    }
     e.preventDefault();
     const { lane, laneFloat } = this.mapClientXToLane(e.clientX);
     if (lane !== prevLane) {

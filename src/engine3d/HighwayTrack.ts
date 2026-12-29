@@ -511,6 +511,37 @@ export class HighwayTrack {
   }
 
   /**
+   * Immediately hides all pooled bursts, sparks, and shards (used on restart/stop).
+   */
+  clearEffects(): void {
+    for (let i = 0; i < this.bursts.length; i++) {
+      const b = this.bursts[i];
+      b.active = false;
+      b.ring.visible = false;
+      b.ring2.visible = false;
+      b.flare.visible = false;
+    }
+    if (this.activeSparkCount > 0) {
+      this.sparkActive.fill(0);
+      this.activeSparkCount = 0;
+      for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+        this.sparkMesh.setMatrixAt(i, this.zeroMatrix);
+      }
+      this.sparkMesh.instanceMatrix.needsUpdate = true;
+      this.sparkMesh.visible = false;
+    }
+    if (this.activeShardCount > 0) {
+      this.shardActive.fill(0);
+      this.activeShardCount = 0;
+      for (let i = 0; i < SHARD_POOL_SIZE; i++) {
+        this.shardMesh.setMatrixAt(i, this.zeroMatrix);
+      }
+      this.shardMesh.instanceMatrix.needsUpdate = true;
+      this.shardMesh.visible = false;
+    }
+  }
+
+  /**
    * Returns 0 when idle and rises smoothly to 0..1 only during player interactions
    * (press, tap, hold, slide, or active hit bursts), driving interaction-only HDR bloom.
    */
@@ -683,9 +714,9 @@ export class HighwayTrack {
   }
 
   update(dt: number, _beatEnergy: number, worldSpeed = 14): void {
-    // Scroll matte asphalt texture smoothly with world speed
+    // Scroll matte asphalt texture smoothly with world speed (wrapped modulo 1 for mobile mediump precision)
     const scrollDelta = worldSpeed * dt * 0.115;
-    this.asphaltDiffuse.offset.y += scrollDelta;
+    this.asphaltDiffuse.offset.y = (this.asphaltDiffuse.offset.y + scrollDelta) % 1;
 
     // Frame-rate-independent exponential smoothing factors (identical feel at 60 / 120 / 144 / 240+ FPS)
     const pressUpAlpha = 1 - Math.exp(-dt * 40);

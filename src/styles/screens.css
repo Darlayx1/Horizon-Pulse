@@ -464,13 +464,16 @@
   transition: opacity 0.2s ease;
 }
 
-/* Subtle Combo Fever Edge Vignette (never blocks playfield) */
+/* Subtle Combo Fever Edge Vignette (never blocks playfield, compositor-isolated) */
 .hud-fever-vignette {
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 1;
   opacity: 0;
+  contain: strict;
+  will-change: opacity;
+  transform: translateZ(0);
   transition: opacity 0.45s ease;
 }
 
@@ -1122,7 +1125,6 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 0 10px rgba(253, 224, 71, 0.72));
 }
 
 .hud-judge-word.GREAT {
@@ -1130,7 +1132,6 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 0 9px rgba(56, 232, 255, 0.65));
 }
 
 .hud-judge-word.BAD {
@@ -1138,7 +1139,6 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.56));
 }
 
 .hud-judge-word.MISS {
@@ -1146,7 +1146,6 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 0 8px rgba(244, 63, 94, 0.6));
 }
 
 .hud-judge-word.pop-a { animation: judgePopA 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
@@ -1237,34 +1236,25 @@
   font-weight: 700;
   line-height: 0.88;
   letter-spacing: -0.02em;
-  background: linear-gradient(180deg, #ffffff 14%, #bae6fd 62%, #38e8ff 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-stroke: 1.2px rgba(8, 24, 48, 0.65);
-  filter: drop-shadow(0 0 12px rgba(56, 232, 255, 0.52));
+  color: #e0f7ff;
+  -webkit-text-stroke: 1.2px rgba(8, 24, 48, 0.72);
+  text-shadow: 0 2px 10px rgba(56, 232, 255, 0.56), 0 1px 3px rgba(4, 12, 28, 0.85);
   will-change: transform;
 }
 
 .hud-floating-combo.tier-1 .hud-combo-num {
-  background: linear-gradient(180deg, #ffffff 10%, #a5f3fc 50%, #38bdf8 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  filter: drop-shadow(0 0 14px rgba(56, 232, 255, 0.72));
+  color: #a5f3fc;
+  text-shadow: 0 0 12px rgba(56, 232, 255, 0.72), 0 2px 4px rgba(4, 12, 28, 0.85);
 }
 
 .hud-floating-combo.tier-2 .hud-combo-num {
-  background: linear-gradient(180deg, #fffef2 10%, #fde047 52%, #fb923c 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  filter: drop-shadow(0 0 16px rgba(253, 224, 71, 0.78));
+  color: #fde047;
+  text-shadow: 0 0 14px rgba(251, 146, 60, 0.78), 0 2px 4px rgba(4, 12, 28, 0.85);
 }
 
 .hud-floating-combo.tier-3 .hud-combo-num {
-  background: linear-gradient(180deg, #ffffff 6%, #fef08a 42%, #67e8f9 74%, #fb7185 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  filter: drop-shadow(0 0 18px rgba(253, 224, 71, 0.86));
+  color: #fef08a;
+  text-shadow: 0 0 16px rgba(251, 113, 133, 0.82), 0 0 8px rgba(56, 232, 255, 0.65);
 }
 
 .hud-combo-num.bounce-a { animation: comboBounceA 0.14s cubic-bezier(0.22, 1, 0.36, 1); }

@@ -734,8 +734,8 @@ export class WorldBuilder {
 
   update(dt: number, worldSpeed: number): void {
     const move = worldSpeed * dt;
-    this.textures.grass.offset.y += move * 0.065;
-    this.textures.sidewalk.offset.y += move * 0.088;
+    this.textures.grass.offset.y = (this.textures.grass.offset.y + move * 0.065) % 1;
+    this.textures.sidewalk.offset.y = (this.textures.sidewalk.offset.y + move * 0.088) % 1;
 
     const totalLen = SEGMENT_LENGTH * SEGMENT_COUNT;
     for (let i = 0; i < this.segments.length; i++) {

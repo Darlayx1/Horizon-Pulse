@@ -88,6 +88,61 @@ export function stepFractionalPacer(
   };
 }
 
+export interface AdaptivePerfGuardState {
+  /** 0 = full performance, 1 = demoted unlocked->vsync, 2 = bloom suppressed + 30Hz shadows */
+  tier: 0 | 1 | 2;
+  slowAccumMs: number;
+  cooldownMs: number;
+}
+
+export function createAdaptivePerfGuardState(): AdaptivePerfGuardState {
+  return { tier: 0, slowAccumMs: 0, cooldownMs: 0 };
+}
+
+/**
+ * Pure sustained-lag / thermal throttle detector for long gameplay sessions.
+ * Triggers graceful automatic step-down when average frame time exceeds 26ms (< ~38 FPS)
+ * continuously for >= 1500ms, preventing mid-to-late-song lag cliffs from locking up the GPU.
+ */
+export function stepAdaptivePerfGuard(
+  state: AdaptivePerfGuardState,
+  emaFrameMs: number,
+  rawDeltaMs: number,
+  activeScheduler: SchedulerMode
+): { changed: boolean; demoteToVsync: boolean; suppressBloom: boolean; shadowIntervalMs: number } {
+  const dtMs = Math.max(0, Math.min(100, rawDeltaMs));
+  if (state.cooldownMs > 0) {
+    state.cooldownMs = Math.max(0, state.cooldownMs - dtMs);
+  }
+
+  let changed = false;
+  if (state.cooldownMs <= 0 && emaFrameMs > 26.5) {
+    state.slowAccumMs += dtMs;
+    if (state.slowAccumMs >= 1500) {
+      if (state.tier === 0 && activeScheduler === 'unlocked') {
+        state.tier = 1;
+        state.slowAccumMs = 0;
+        state.cooldownMs = 1500;
+        changed = true;
+      } else if (state.tier < 2) {
+        state.tier = 2;
+        state.slowAccumMs = 0;
+        state.cooldownMs = 2000;
+        changed = true;
+      }
+    }
+  } else if (emaFrameMs < 20.0) {
+    state.slowAccumMs = Math.max(0, state.slowAccumMs - dtMs * 2);
+  }
+
+  return {
+    changed,
+    demoteToVsync: state.tier >= 1,
+    suppressBloom: state.tier >= 2,
+    shadowIntervalMs: state.tier >= 2 ? 33.3 : 16.6,
+  };
+}
+
 /**
  * Pure aspect-ratio camera calibration modeled after Project SEKAI's ergonomic perspective:
  * - Pitch ~ -23.3° to -24.2° looking cleanly down the 4-lane highway
@@ -196,6 +251,17 @@ export class HorizonScene {
   private pacerAccumMs = 0;
   private nextDueMs = 0;
 
+  // WebGL2 non-blocking GPU completion fence (prevents unbounded GPU command queue buildup!)
+  private gl2: WebGL2RenderingContext | null = null;
+  private pendingGpuFence: WebGLSync | null = null;
+  private fenceWaitStartMs = 0;
+
+  // Shadow map pacing (<= 60Hz instead of 120-240Hz) & Adaptive Thermal/Lag Guard
+  private shadowUpdateAccumMs = 0;
+  private shadowIntervalMs = 16.6;
+  private perfGuard: AdaptivePerfGuardState = createAdaptivePerfGuardState();
+  private perfGuardSuppressBloom = false;
+
   // Live zero-GC FPS & frame-time telemetry
   private perfFrameCount = 0;
   private perfWindowStartMs = 0;
@@ -223,35 +289,30 @@ export class HorizonScene {
 
   constructor(canvas: HTMLCanvasElement, quality: GraphicsQuality = 'balanced') {
     this.quality = quality;
-    const contextAttrs: WebGLContextAttributes = {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
       antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
       preserveDrawingBuffer: false,
-      desynchronized: true,
-    };
-    let customGl: WebGL2RenderingContext | null = null;
-    try {
-      customGl = canvas.getContext('webgl2', contextAttrs) as WebGL2RenderingContext | null;
-    } catch {
-      customGl = null;
+    });
+    const rawGl = this.renderer.getContext();
+    if (
+      typeof WebGL2RenderingContext !== 'undefined' &&
+      rawGl instanceof WebGL2RenderingContext &&
+      typeof rawGl.fenceSync === 'function'
+    ) {
+      this.gl2 = rawGl;
     }
-    this.renderer = customGl
-      ? new THREE.WebGLRenderer({ canvas, context: customGl })
-      : new THREE.WebGLRenderer({
-          canvas,
-          antialias: true,
-          powerPreference: 'high-performance',
-          alpha: false,
-          stencil: false,
-          preserveDrawingBuffer: false,
-        });
+    this.renderer.localClippingEnabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = this.resolveShadowsEnabled();
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
 
     const initW = Math.max(1, window.innerWidth);
     const initH = Math.max(1, window.innerHeight);
@@ -369,14 +430,27 @@ export class HorizonScene {
     this.mode = mode;
     this.notes.group.visible = mode === 'gameplay';
     this.highway.group.visible = mode !== 'editor';
+    this.resetPerformanceGuard();
     if (mode !== 'gameplay') {
       this.paused = false;
       this.highway.clearPressed();
+      this.highway.clearEffects();
       this.setComboTier(0);
       this.postFX.setBloomActive(false);
     }
+    this.renderer.shadowMap.needsUpdate = true;
     this.updateCameraForViewport();
     this.syncLoopState();
+  }
+
+  /**
+   * Resets adaptive lag/thermal mitigation tier cleanly at the start of a song or settings change.
+   */
+  resetPerformanceGuard(): void {
+    this.perfGuard = createAdaptivePerfGuardState();
+    this.perfGuardSuppressBloom = false;
+    this.shadowIntervalMs = 16.6;
+    this.shadowUpdateAccumMs = 0;
   }
 
   /**
@@ -428,6 +502,10 @@ export class HorizonScene {
     this.targetFps = settings.targetFps;
     this.cameraFovOffset = settings.cameraFovOffset;
     this.reducedMotion = settings.reducedMotion;
+
+    if (graphicsChanged || fpsChanged) {
+      this.resetPerformanceGuard();
+    }
 
     this.sky.setParticleBudget(this.particleDensity, this.quality);
     this.highway.setParticleDensity(this.particleDensity);
@@ -514,6 +592,7 @@ export class HorizonScene {
     this.sky.applyBiome(biome);
     this.world.applyBiome(biome);
     this.highway.applyBiome(biome);
+    this.renderer.shadowMap.needsUpdate = true;
     this.syncCssBiomeTokens(biome);
   }
 
@@ -642,13 +721,12 @@ export class HorizonScene {
       this.stopLoop();
       return;
     }
-    const desiredMode: SchedulerMode = shouldUseUnlockedScheduler(
-      this.mode,
-      this.targetFps,
-      this.detectedDisplayHz
-    )
-      ? 'unlocked'
-      : 'vsync';
+    const desiredMode: SchedulerMode =
+      this.perfGuard.tier >= 1
+        ? 'vsync'
+        : shouldUseUnlockedScheduler(this.mode, this.targetFps, this.detectedDisplayHz)
+        ? 'unlocked'
+        : 'vsync';
 
     if (this.loopActive && this.activeScheduler === desiredMode) {
       // If unlocked numeric target changed, reset nextDueMs so new pace applies instantly
@@ -670,6 +748,61 @@ export class HorizonScene {
     }
   }
 
+  private clearGpuFence(): void {
+    if (this.pendingGpuFence && this.gl2) {
+      try {
+        this.gl2.deleteSync(this.pendingGpuFence);
+      } catch {
+        // Ignore if WebGL context is lost
+      }
+    }
+    this.pendingGpuFence = null;
+    this.fenceWaitStartMs = 0;
+  }
+
+  /**
+   * Non-blocking check whether the GPU has finished the previous unlocked frame.
+   * Prevents submitting endless WebGL frames faster than the GPU can retire them.
+   */
+  private isGpuReadyForNextFrame(now: number): boolean {
+    const gl = this.gl2;
+    const sync = this.pendingGpuFence;
+    if (!gl || !sync) return true;
+
+    let status: number;
+    try {
+      status = gl.getSyncParameter(sync, gl.SYNC_STATUS) as number;
+    } catch {
+      this.clearGpuFence();
+      return true;
+    }
+
+    if (status === gl.SIGNALED) {
+      this.clearGpuFence();
+      return true;
+    }
+
+    // Safety timeout (120ms): if driver never signals, drop fence and recover cleanly
+    if (now - this.fenceWaitStartMs > 120) {
+      this.clearGpuFence();
+      return true;
+    }
+    return false;
+  }
+
+  private recordGpuFence(now: number): void {
+    const gl = this.gl2;
+    if (!gl) return;
+    this.clearGpuFence();
+    try {
+      this.pendingGpuFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      this.fenceWaitStartMs = now;
+      gl.flush();
+    } catch {
+      this.pendingGpuFence = null;
+    }
+  }
+
   private stopLoop(): void {
     this.loopActive = false;
     this.loopGeneration++;
@@ -684,6 +817,7 @@ export class HorizonScene {
     if (this.msgChannel) {
       this.msgChannel.port1.onmessage = null;
     }
+    this.clearGpuFence();
   }
 
   private resetPerfWindow(now: number): void {
@@ -693,6 +827,7 @@ export class HorizonScene {
     this.nextDueMs = now;
     this.perfWindowStartMs = now;
     this.perfFrameCount = 0;
+    this.perfEmaFrameMs = 8.33;
   }
 
   /**
@@ -718,7 +853,7 @@ export class HorizonScene {
       const targetIntervalMs =
         this.mode === 'menu'
           ? 1000 / 30
-          : this.targetFps === 'auto' || this.targetFps === 'unlimited'
+          : this.targetFps === 'auto' || this.targetFps === 'unlimited' || this.perfGuard.tier >= 1
           ? 0
           : 1000 / this.targetFps;
 
@@ -736,10 +871,9 @@ export class HorizonScene {
   }
 
   /**
-   * Mode 2: Hybrid High-Frequency Precision Scheduler (coarse setTimeout + MessageChannel).
-   * Bypasses 60Hz browser rAF throttling (e.g. iOS Safari ProMotion or dynamic Android Hz)
-   * so gameplay strictly hits the user's selected 90 / 120 / 144 / 165 / 240 / Unlimited FPS
-   * while yielding cleanly to pointer/touch/audio events between every frame.
+   * Mode 2: Zero-Spin GPU-Paced High-Frequency Scheduler (setTimeout + single-shot MessageChannel + WebGL2 fenceSync).
+   * Eliminates MessageChannel busy-spin CPU starvation and prevents WebGL command buffer buildup
+   * by ensuring at most 1 in-flight GPU frame at all times.
    */
   private startUnlockedLoop(): void {
     const gen = ++this.loopGeneration;
@@ -751,17 +885,19 @@ export class HorizonScene {
       this.msgChannel = new MessageChannel();
     }
 
-    const scheduleNext = () => {
+    const scheduleNext = (minDelayMs = 0) => {
       if (gen !== this.loopGeneration || !this.shouldTick()) return;
 
       const now = performance.now();
-      const remaining = this.nextDueMs - now;
-      if (remaining > 5.0) {
-        this.timerId = window.setTimeout(step, Math.floor(remaining - 4.0));
-      } else if (remaining > 1.5) {
+      const remaining = Math.max(minDelayMs, this.nextDueMs - now);
+      if (remaining >= 2.0) {
+        const waitMs = Math.max(1, Math.floor(remaining - 1.0));
+        this.timerId = window.setTimeout(step, waitMs);
+      } else if (remaining > 0.35) {
         this.timerId = window.setTimeout(step, 1);
       } else if (this.msgChannel) {
-        this.msgChannel.port2.postMessage(null);
+        // Single-shot tagged message yield (never busy-spins)
+        this.msgChannel.port2.postMessage(gen);
       } else {
         this.timerId = window.setTimeout(step, 0);
       }
@@ -776,34 +912,47 @@ export class HorizonScene {
       const now = performance.now();
       const intervalMs =
         this.targetFps === 'unlimited'
-          ? 2.0
+          ? 4.0
           : typeof this.targetFps === 'number'
           ? 1000 / this.targetFps
           : 1000 / 120;
 
-      // Guard against firing significantly early
-      if (this.nextDueMs > 0 && now < this.nextDueMs - 0.6) {
-        scheduleNext();
+      // Wait calmly if woken slightly ahead of target deadline
+      if (this.nextDueMs > 0 && now < this.nextDueMs - 0.5) {
+        scheduleNext(Math.max(1, this.nextDueMs - now));
+        return;
+      }
+
+      // GPU backpressure: never flood the WebGL driver while the previous frame is still rendering
+      if (!this.isGpuReadyForNextFrame(now)) {
+        scheduleNext(1.5);
         return;
       }
 
       this.executeFrame(now);
+      if (gen !== this.loopGeneration || !this.shouldTick()) {
+        return;
+      }
+      this.recordGpuFence(performance.now());
 
-      // Advance target deadline monotonically; reset cleanly on spiral-of-death / slow GPU frames
+      // Advance target deadline monotonically; reset cleanly on slow GPU frames
       const after = performance.now();
       this.nextDueMs += intervalMs;
       if (this.nextDueMs <= after) {
         this.nextDueMs = after + intervalMs;
       }
-      scheduleNext();
+      scheduleNext(0);
     };
 
     if (this.msgChannel) {
-      this.msgChannel.port1.onmessage = step;
+      this.msgChannel.port1.onmessage = (ev: MessageEvent<number>) => {
+        if (ev.data !== gen || gen !== this.loopGeneration) return;
+        step();
+      };
     }
 
     this.nextDueMs = nowInit;
-    scheduleNext();
+    scheduleNext(0);
   }
 
   private executeFrame(now: number): void {
@@ -815,8 +964,9 @@ export class HorizonScene {
     // Measure live actual rendered FPS & smooth EMA frame time (zero allocations)
     this.perfFrameCount++;
     const frameDeltaMs = rawDt * 1000;
-    if (frameDeltaMs > 0 && frameDeltaMs < 200) {
-      this.perfEmaFrameMs += (frameDeltaMs - this.perfEmaFrameMs) * 0.12;
+    const clampedFrameMs = frameDeltaMs > 0 && frameDeltaMs < 1000 ? Math.min(250, frameDeltaMs) : 0;
+    if (clampedFrameMs > 0) {
+      this.perfEmaFrameMs += (clampedFrameMs - this.perfEmaFrameMs) * 0.12;
     }
     const winElapsed = now - this.perfWindowStartMs;
     if (winElapsed >= 250) {
@@ -826,6 +976,21 @@ export class HorizonScene {
       this.perfMetrics.schedulerMode = this.activeScheduler;
       this.perfFrameCount = 0;
       this.perfWindowStartMs = now;
+    }
+
+    // Adaptive sustained-lag / thermal throttle protection during long gameplay sessions
+    if (this.mode === 'gameplay' && clampedFrameMs > 0) {
+      const guard = stepAdaptivePerfGuard(
+        this.perfGuard,
+        this.perfEmaFrameMs,
+        clampedFrameMs,
+        this.activeScheduler
+      );
+      this.shadowIntervalMs = guard.shadowIntervalMs;
+      this.perfGuardSuppressBloom = guard.suppressBloom;
+      if (guard.changed && guard.demoteToVsync && this.activeScheduler === 'unlocked') {
+        this.syncLoopState();
+      }
     }
 
     const beatEnergy = this.getBeatEnergyFn ? this.getBeatEnergyFn() : 0;
@@ -877,10 +1042,20 @@ export class HorizonScene {
       this.updateDynamicStreetLampLights();
     }
 
-    // Strictly interaction-only HDR bloom: dynamically bypasses EffectComposer when idle/menu!
+    // Pace directional shadow map updates to <= 60Hz (or 30Hz under thermal relief)
+    if (this.renderer.shadowMap.enabled) {
+      this.shadowUpdateAccumMs += dt * 1000;
+      if (this.shadowUpdateAccumMs >= this.shadowIntervalMs) {
+        this.shadowUpdateAccumMs = 0;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
+
+    // Strictly interaction-only HDR bloom: dynamically bypasses EffectComposer when idle/menu or thermal-capped!
     const interactionEnergy =
       this.mode === 'gameplay' ? this.highway.getInteractionEnergy() : 0;
     const needsBloom =
+      !this.perfGuardSuppressBloom &&
       this.mode === 'gameplay' &&
       (interactionEnergy > 0.004 || this.notes.hasActiveGlow());
     this.postFX.setBloomActive(needsBloom);
@@ -902,6 +1077,7 @@ export class HorizonScene {
       this.msgChannel.port2.close();
       this.msgChannel = null;
     }
+    this.clearGpuFence();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);

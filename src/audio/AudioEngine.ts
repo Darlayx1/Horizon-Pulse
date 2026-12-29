@@ -300,7 +300,7 @@ export class AudioEngine {
   private sampleFftOncePerFrame(): boolean {
     if (!this.playing || !this.analyser || !this.freqBins) return false;
     const now = performance.now();
-    if (now - this.lastFftSamplePerfMs >= 3.0) {
+    if (now - this.lastFftSamplePerfMs >= 16.0) {
       this.analyser.getByteFrequencyData(this.freqBins);
       this.lastFftSamplePerfMs = now;
     }

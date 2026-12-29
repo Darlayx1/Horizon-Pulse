@@ -22,6 +22,79 @@ export interface NoteVisualState {
   currentGuideLane?: number;
 }
 
+export interface HoldRenderBounds {
+  headZ: number;
+  bodyLen: number;
+  bodyVisible: boolean;
+  headVisible: boolean;
+  headScaleMul: number;
+  tailVisible: boolean;
+}
+
+/**
+ * Computes clipped head/body/tail bounds for golden Hold notes so ribbons never
+ * overshoot past PERFECT_LINE_Z when held, nor poke past cullBehindZ when missed.
+ */
+export function computeHoldRenderBounds(
+  headZRaw: number,
+  tailZ: number,
+  status: NoteVisualState['status'],
+  cullBehindZ = 2.2
+): HoldRenderBounds {
+  const headZ =
+    status === 'active'
+      ? Math.max(tailZ, Math.min(PERFECT_LINE_Z, headZRaw))
+      : Math.max(tailZ, Math.min(cullBehindZ, headZRaw));
+  const bodyLen = Math.max(0, headZ - tailZ);
+  const headScaleMul =
+    headZRaw > 0.65 ? Math.max(0.04, 1 - (headZRaw - 0.65) / Math.max(0.01, cullBehindZ - 0.65)) : 1.0;
+
+  return {
+    headZ,
+    bodyLen,
+    bodyVisible: bodyLen > 0.02,
+    headVisible: status !== 'active' && headZRaw <= cullBehindZ,
+    headScaleMul,
+    tailVisible: tailZ <= cullBehindZ,
+  };
+}
+
+export interface SlideRenderState {
+  clipZ: number;
+  ribbonVisible: boolean;
+  headVisible: boolean;
+  headScaleMul: number;
+  tailVisible: boolean;
+  guideOrbVisible: boolean;
+}
+
+/**
+ * Computes exact clipping & visibility state for pink Slide ribbons:
+ * - While actively held/slid: clips cleanly at PERFECT_LINE_Z (z = 0) so the pink ribbon
+ *   never extends past the judgment line into the bottom of the screen!
+ * - While pending/missed: clips cleanly at cullBehindZ and fades out the passed head cap.
+ */
+export function computeSlideRenderState(
+  headZ: number,
+  tailZ: number,
+  status: NoteVisualState['status'],
+  cullBehindZ = 2.2,
+  visibleAheadZ = -118
+): SlideRenderState {
+  const clipZ = status === 'active' ? PERFECT_LINE_Z : cullBehindZ;
+  const headScaleMul =
+    headZ > 0.65 ? Math.max(0.04, 1 - (headZ - 0.65) / Math.max(0.01, cullBehindZ - 0.65)) : 1.0;
+
+  return {
+    clipZ,
+    ribbonVisible: tailZ < clipZ - 0.01 && headZ > visibleAheadZ,
+    headVisible: status !== 'active' && headZ <= cullBehindZ,
+    headScaleMul,
+    tailVisible: tailZ <= cullBehindZ,
+    guideOrbVisible: status === 'active' && tailZ < PERFECT_LINE_Z + 0.05,
+  };
+}
+
 interface PreparedNote {
   note: ChartNote;
   visualKind: NoteVisualKind;
@@ -64,6 +137,7 @@ const HOLD_POOL_SIZE = 24;
  *   InstancedMesh pools (max 6 draw calls regardless of stream density)
  * - Reusable Hold slot pool + shared Idle/Active/Missed materials eliminate
  *   per-note allocations AND `material.needsUpdate = true` micro-stutters on Hold/Slide activation
+ * - World-space GPU clipping planes cut active pink Slide ribbons cleanly at PERFECT_LINE_Z (z = 0)
  * - Monotonic sliding-window cursor processes only O(visible) notes per frame
  * - Supports live Note Size Scaling (85%..115%) and exposes `hasActiveGlow()` for dynamic bloom
  */
@@ -122,6 +196,10 @@ export class NoteRenderer3D {
   private slideActiveMat: THREE.MeshBasicMaterial;
   private slideMissedMat: THREE.MeshBasicMaterial;
 
+  // World-space clipping planes: keep z <= PERFECT_LINE_Z when active, z <= cullBehindZ when idle/missed
+  private activeSlideClipPlane: THREE.Plane;
+  private behindClipPlane: THREE.Plane;
+
   private noteTopY: number;
   private noteScale = 1.0;
   private unitsPerMs = 0.045;
@@ -143,6 +221,9 @@ export class NoteRenderer3D {
   constructor(maxAnisotropy = 4) {
     const { width: noteW, depth: noteD, height: noteH } = NOTE_DIMENSIONS;
     this.noteTopY = noteH + 0.005;
+
+    this.activeSlideClipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), PERFECT_LINE_Z);
+    this.behindClipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), this.cullBehindZ);
 
     this.beveledNoteGeo = this.createBeveledNoteGeometry(noteW, noteD, noteH);
     this.topPlateGeo = new THREE.PlaneGeometry(noteW * 0.86, noteD * 0.7);
@@ -268,6 +349,7 @@ export class NoteRenderer3D {
       side: THREE.DoubleSide,
       blending: THREE.NormalBlending,
       depthWrite: false,
+      clippingPlanes: [this.behindClipPlane],
     });
     this.slideActiveMat = new THREE.MeshBasicMaterial({
       map: this.pinkRibbonTex,
@@ -277,6 +359,7 @@ export class NoteRenderer3D {
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      clippingPlanes: [this.activeSlideClipPlane],
     });
     this.slideMissedMat = new THREE.MeshBasicMaterial({
       map: this.pinkRibbonTex,
@@ -286,6 +369,7 @@ export class NoteRenderer3D {
       side: THREE.DoubleSide,
       blending: THREE.NormalBlending,
       depthWrite: false,
+      clippingPlanes: [this.behindClipPlane],
     });
 
     // 5. InstancedMesh Pools for Tap Notes & Simultaneous Bars
@@ -427,7 +511,7 @@ export class NoteRenderer3D {
       if (n.type === 'slide') {
         const pts =
           n.points && n.points.length >= 2
-            ? n.points
+            ? [...n.points].sort((a, b) => a.timeMs - b.timeMs)
             : [
                 { timeMs: n.timeMs, lane: n.lane },
                 { timeMs: n.endTimeMs ?? n.timeMs + 500, lane: n.lane },
@@ -443,7 +527,11 @@ export class NoteRenderer3D {
         headTop.rotation.x = -Math.PI / 2;
         headTop.position.y = this.noteTopY;
         head.add(headTop);
-        head.position.set(laneToX(pts[0].lane), 0.045, 0);
+        head.position.set(
+          laneToX(pts[0].lane),
+          0.045,
+          -(pts[0].timeMs - n.timeMs) * this.unitsPerMs
+        );
 
         const lastPt = pts[pts.length - 1];
         const tail = new THREE.Mesh(this.beveledNoteGeo, this.slideCapMat);
@@ -630,18 +718,17 @@ export class NoteRenderer3D {
         slot.group.visible = true;
 
         const x = entry.x;
-        const headZ =
-          status === 'active'
-            ? Math.max(tailZ, Math.min(PERFECT_LINE_Z, headZRaw))
-            : headZRaw;
-        const bodyLen = Math.max(0.05, headZ - tailZ);
+        const bounds = computeHoldRenderBounds(headZRaw, tailZ, status, this.cullBehindZ);
 
-        slot.head.position.set(x, 0.045, headZ);
-        slot.head.scale.setScalar(ns);
-        slot.head.visible = status !== 'active';
+        slot.head.position.set(x, 0.045, headZRaw);
+        slot.head.scale.setScalar(ns * bounds.headScaleMul);
+        slot.head.visible = bounds.headVisible;
 
-        slot.body.position.set(x, 0.065, (headZ + tailZ) * 0.5);
-        slot.body.scale.set(ns, bodyLen, 1);
+        slot.body.visible = bounds.bodyVisible;
+        if (bounds.bodyVisible) {
+          slot.body.position.set(x, 0.065, (bounds.headZ + tailZ) * 0.5);
+          slot.body.scale.set(ns, bounds.bodyLen, 1);
+        }
 
         if (status === 'active') {
           anyActiveGlow = true;
@@ -660,9 +747,10 @@ export class NoteRenderer3D {
 
         slot.tailCap.position.set(x, 0.045, tailZ);
         slot.tailCap.scale.setScalar(ns);
+        slot.tailCap.visible = bounds.tailVisible;
 
         const msToRelease = entry.endTimeMs - songTimeMs;
-        if (status === 'active' && msToRelease < 450 && msToRelease > -180) {
+        if (status === 'active' && msToRelease < 450 && msToRelease > -180 && bounds.tailVisible) {
           slot.releaseRing.position.set(x, 0.18, tailZ);
           slot.releaseRing.visible = true;
           const t = Math.max(0, Math.min(1, msToRelease / 450));
@@ -677,11 +765,21 @@ export class NoteRenderer3D {
         const tailZ = PERFECT_LINE_Z - (entry.endTimeMs - songTimeMs) * upms;
         if (tailZ > this.cullBehindZ || headZ < this.visibleAheadZ) continue;
 
+        const slideState = computeSlideRenderState(
+          headZ,
+          tailZ,
+          status,
+          this.cullBehindZ,
+          this.visibleAheadZ
+        );
+
         vis.group.visible = true;
         vis.group.position.z = headZ;
-        vis.head.scale.setScalar(ns);
+        vis.ribbon.visible = slideState.ribbonVisible;
+        vis.head.scale.setScalar(ns * slideState.headScaleMul);
         vis.tail.scale.setScalar(ns);
-        vis.head.visible = status !== 'active';
+        vis.head.visible = slideState.headVisible;
+        vis.tail.visible = slideState.tailVisible;
 
         if (status === 'active') {
           anyActiveGlow = true;
@@ -698,7 +796,7 @@ export class NoteRenderer3D {
           }
         }
 
-        if (status === 'active' && st?.currentGuideLane !== undefined) {
+        if (slideState.guideOrbVisible && st?.currentGuideLane !== undefined) {
           vis.guideOrb.visible = true;
           vis.guideOrb.position.set(laneToX(st.currentGuideLane), 0.36, PERFECT_LINE_Z - headZ);
           const orbPulse = (1.0 + Math.sin(songTimeMs * 0.024) * 0.16) * ns;

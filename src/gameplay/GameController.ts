@@ -1,5 +1,5 @@
 import type { ChartData } from '../types/chart';
-import type { GameplayResult, JudgmentEvent, UserSettings } from '../types/gameplay';
+import type { GameplayResult, GameplayStats, JudgmentEvent, UserSettings } from '../types/gameplay';
 import type { AudioEngine } from '../audio/AudioEngine';
 import type { HorizonScene, ScenePerfMetrics } from '../engine3d/HorizonScene';
 import { JudgmentEngine, mirrorChartData } from './JudgmentEngine';
@@ -36,8 +36,23 @@ export class GameController {
   private finished = false;
   private startFromMs = 0;
 
-  // Pre-allocated real-time audio spectrum buffer (zero GC per frame)
+  // Pre-allocated real-time buffers (zero GC per frame across 120-240+ FPS sessions)
   private spectrumBars = new Float32Array(22);
+  private statsBuffer: GameplayStats = {
+    score: 0,
+    combo: 0,
+    maxCombo: 0,
+    totalJudgments: 1,
+    judgedCount: 0,
+    comboProgressPct: 0,
+    currentComboPct: 0,
+    gameProgressPct: 0,
+    liveGrade: 'D',
+    accuracy: 100,
+    counts: { PERFECT: 0, GREAT: 0, BAD: 0, MISS: 0 },
+    fastCount: 0,
+    lateCount: 0,
+  };
   private sustainSparkAccum = 0;
   private vizAccum = 0;
 
@@ -79,11 +94,13 @@ export class GameController {
     this.spectrumBars.fill(0);
 
     this.scene.applyBiome(activeChart.biome);
+    this.scene.resetPerformanceGuard();
     this.scene.setMode('gameplay');
     this.scene.setPaused(false);
     this.scene.setComboTier(0);
     this.scene.setWorldSpeed(13 + (activeChart.bpm - 100) * 0.14);
     this.scene.highway.setGlowIntensity(this.settings.laneGlowIntensity);
+    this.scene.highway.clearEffects();
     this.scene.notes.setNoteScale(this.settings.noteScale);
     this.scene.loadChartNotes(activeChart.notes, this.settings.noteSpeed);
     this.scene.warmupPostFX();
@@ -133,6 +150,7 @@ export class GameController {
     if (!this.running || this.paused || this.finished) return;
     this.paused = true;
     this.audio.pause();
+    this.input?.releaseAllInputs(false);
     this.scene.highway.clearPressed();
     this.scene.setPaused(true);
     this.cb.onPausedChange(true);
@@ -163,6 +181,7 @@ export class GameController {
     this.scene.setPaused(false);
     this.scene.notes.clear();
     this.scene.highway.clearPressed();
+    this.scene.highway.clearEffects();
     this.scene.setFrameHooks(null, () => 0);
   }
 
@@ -185,7 +204,7 @@ export class GameController {
     if (!this.running || this.paused || this.finished || !this.judgment || !this.chart) return;
     const songTimeMs = this.getEffectiveSongTimeMs();
 
-    this.judgment.update(songTimeMs);
+    this.judgment.updateTick(songTimeMs);
     this.scene.updateNotes(songTimeMs, this.judgment.getVisualStates());
 
     // Emit lightweight continuous sparks (~18 Hz) while actively holding Hold/Slide ribbons
@@ -209,7 +228,7 @@ export class GameController {
       }
     }
 
-    const stats = this.judgment.getStats();
+    const stats = this.judgment.fillStats(this.statsBuffer);
     const durationMs = Math.max(this.chart.durationMs, this.audio.getDurationMs());
     const perf = this.scene.getPerformanceMetrics();
     this.cb.onHudUpdate(stats, songTimeMs, durationMs, spectrumForHud, beatEnergy, dt, perf);

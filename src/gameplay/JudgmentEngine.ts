@@ -165,7 +165,10 @@ export class JudgmentEngine {
     return this.sustainScratch;
   }
 
-  getStats(): GameplayStats {
+  /**
+   * Populates a pre-allocated GameplayStats object with zero heap allocations per frame.
+   */
+  fillStats(out: GameplayStats): GameplayStats {
     const accuracy =
       this.judgedCount > 0 ? (this.weightedAccuracySum / this.judgedCount) * 100 : 100;
     const accScore = (this.weightedAccuracySum / this.totalJudgments) * 900_000;
@@ -182,21 +185,41 @@ export class JudgmentEngine {
       noBreaksYet && this.counts.GREAT === 0 && this.judgedCount > 0
     );
 
-    return {
-      score,
-      combo: this.combo,
-      maxCombo: this.maxCombo,
-      totalJudgments: this.totalJudgments,
-      judgedCount: this.judgedCount,
-      comboProgressPct: Math.min(100, (this.maxCombo / this.totalJudgments) * 100),
-      currentComboPct: Math.min(100, (this.combo / this.totalJudgments) * 100),
-      gameProgressPct,
-      liveGrade,
-      accuracy,
-      counts: { ...this.counts },
-      fastCount: this.fastCount,
-      lateCount: this.lateCount,
-    };
+    out.score = score;
+    out.combo = this.combo;
+    out.maxCombo = this.maxCombo;
+    out.totalJudgments = this.totalJudgments;
+    out.judgedCount = this.judgedCount;
+    out.comboProgressPct = Math.min(100, (this.maxCombo / this.totalJudgments) * 100);
+    out.currentComboPct = Math.min(100, (this.combo / this.totalJudgments) * 100);
+    out.gameProgressPct = gameProgressPct;
+    out.liveGrade = liveGrade;
+    out.accuracy = accuracy;
+    out.counts.PERFECT = this.counts.PERFECT;
+    out.counts.GREAT = this.counts.GREAT;
+    out.counts.BAD = this.counts.BAD;
+    out.counts.MISS = this.counts.MISS;
+    out.fastCount = this.fastCount;
+    out.lateCount = this.lateCount;
+    return out;
+  }
+
+  getStats(): GameplayStats {
+    return this.fillStats({
+      score: 0,
+      combo: 0,
+      maxCombo: 0,
+      totalJudgments: 0,
+      judgedCount: 0,
+      comboProgressPct: 0,
+      currentComboPct: 0,
+      gameProgressPct: 0,
+      liveGrade: 'D',
+      accuracy: 100,
+      counts: { PERFECT: 0, GREAT: 0, BAD: 0, MISS: 0 },
+      fastCount: 0,
+      lateCount: 0,
+    });
   }
 
   buildResult(isNewBest = false): GameplayResult {
@@ -398,6 +421,18 @@ export class JudgmentEngine {
    */
   update(songTimeMs: number): JudgmentEvent[] {
     const emitted: JudgmentEvent[] = [];
+    this.updateInternal(songTimeMs, emitted);
+    return emitted;
+  }
+
+  /**
+   * Zero-allocation per-frame tick for the 120-240 FPS gameplay loop (callbacks fire via onJudgment).
+   */
+  updateTick(songTimeMs: number): void {
+    this.updateInternal(songTimeMs, null);
+  }
+
+  private updateInternal(songTimeMs: number, emitted: JudgmentEvent[] | null): void {
     this.advancePendingCursor();
 
     // 1. Check overdue pending notes starting from monotonic pendingCursor (breaks immediately on future notes!)
@@ -412,23 +447,21 @@ export class JudgmentEngine {
 
       this.visualStates.set(n.id, { status: 'missed' });
       if (n.type === 'tap') {
-        emitted.push(
-          this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, n.lane, n, 'tap', songTimeMs)
-        );
+        const ev = this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, n.lane, n, 'tap', songTimeMs);
+        if (emitted) emitted.push(ev);
       } else if (n.type === 'hold') {
-        emitted.push(
-          this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, n.lane, n, 'hold-start', songTimeMs)
+        const e1 = this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, n.lane, n, 'hold-start', songTimeMs);
+        const e2 = this.recordJudgment(
+          'MISS',
+          TIMING_WINDOWS.HOLD_RELEASE.BAD + 1,
+          n.lane,
+          n,
+          'hold-release',
+          songTimeMs
         );
-        emitted.push(
-          this.recordJudgment(
-            'MISS',
-            TIMING_WINDOWS.HOLD_RELEASE.BAD + 1,
-            n.lane,
-            n,
-            'hold-release',
-            songTimeMs
-          )
-        );
+        if (emitted) {
+          emitted.push(e1, e2);
+        }
       } else if (n.type === 'slide') {
         const pts =
           n.points && n.points.length >= 2
@@ -440,9 +473,8 @@ export class JudgmentEngine {
         for (let p = 0; p < pts.length; p++) {
           const phase =
             p === 0 ? 'slide-start' : p === pts.length - 1 ? 'slide-end' : 'slide-checkpoint';
-          emitted.push(
-            this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, pts[p].lane, n, phase, songTimeMs)
-          );
+          const ev = this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, pts[p].lane, n, phase, songTimeMs);
+          if (emitted) emitted.push(ev);
         }
       }
     }
@@ -463,16 +495,15 @@ export class JudgmentEngine {
         this.activeHolds.delete(id);
         this.pointerToActiveNote.delete(hold.pointerId);
         this.visualStates.set(id, { status: 'missed' });
-        emitted.push(
-          this.recordJudgment(
-            'MISS',
-            songTimeMs - hold.endTimeMs,
-            hold.note.lane,
-            hold.note,
-            'hold-release',
-            songTimeMs
-          )
+        const ev = this.recordJudgment(
+          'MISS',
+          songTimeMs - hold.endTimeMs,
+          hold.note.lane,
+          hold.note,
+          'hold-release',
+          songTimeMs
         );
+        if (emitted) emitted.push(ev);
       }
     }
 
@@ -501,9 +532,8 @@ export class JudgmentEngine {
           const cp = slide.points[slide.nextCheckpointIdx++];
           const cpDist = Math.abs(slide.lastPointerLane - cp.lane);
           const cpGrade: JudgmentGrade = cpDist <= 0.72 ? 'PERFECT' : cpDist <= 1.05 ? 'GREAT' : 'BAD';
-          emitted.push(
-            this.recordJudgment(cpGrade, 0, cp.lane, slide.note, 'slide-checkpoint', songTimeMs)
-          );
+          const ev = this.recordJudgment(cpGrade, 0, cp.lane, slide.note, 'slide-checkpoint', songTimeMs);
+          if (emitted) emitted.push(ev);
         }
 
         if (slide.offTrackMs > 150 || songTimeMs >= slide.endTimeMs) {
@@ -524,7 +554,8 @@ export class JudgmentEngine {
             const pt = slide.points[slide.nextCheckpointIdx++];
             const phase =
               slide.nextCheckpointIdx === slide.points.length ? 'slide-end' : 'slide-checkpoint';
-            emitted.push(this.recordJudgment('MISS', 0, pt.lane, slide.note, phase, songTimeMs));
+            const ev = this.recordJudgment('MISS', 0, pt.lane, slide.note, phase, songTimeMs);
+            if (emitted) emitted.push(ev);
           }
         } else {
           const endLane = slide.points[slide.points.length - 1].lane;
@@ -532,12 +563,11 @@ export class JudgmentEngine {
           const grade: JudgmentGrade =
             endDist <= 0.72 ? 'PERFECT' : endDist <= 1.05 ? 'GREAT' : 'BAD';
           this.visualStates.set(id, { status: 'done' });
-          emitted.push(this.recordJudgment(grade, 0, endLane, slide.note, 'slide-end', songTimeMs));
+          const ev = this.recordJudgment(grade, 0, endLane, slide.note, 'slide-end', songTimeMs);
+          if (emitted) emitted.push(ev);
         }
       }
     }
-
-    return emitted;
   }
 
   isFinished(songTimeMs: number, songDurationMs: number): boolean {

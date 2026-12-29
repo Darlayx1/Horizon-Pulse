@@ -271,6 +271,40 @@ export class EditorStateStore {
     this.emit();
   }
 
+  /**
+   * Atomically applies an AI-generated chart (notes + optional BPM/Offset + optional Level/Difficulty)
+   * as a single Undo/Redo snapshot so the user can effortlessly revert or compare variations.
+   */
+  applyAiGeneration(payload: {
+    notes: ChartNote[];
+    bpm?: number;
+    offsetMs?: number;
+    difficulty?: string;
+    level?: number;
+  }): void {
+    this.pushUndo();
+    if (typeof payload.bpm === 'number' && payload.bpm >= 40 && payload.bpm <= 300) {
+      this.chart.bpm = Math.round(payload.bpm * 10) / 10;
+    }
+    if (typeof payload.offsetMs === 'number') {
+      this.chart.offsetMs = Math.max(-5000, Math.min(10000, Math.round(payload.offsetMs)));
+    }
+    if (typeof payload.difficulty === 'string' && payload.difficulty.trim()) {
+      this.chart.difficulty = payload.difficulty.trim();
+    }
+    if (typeof payload.level === 'number') {
+      this.chart.level = Math.max(1, Math.min(15, Math.round(payload.level)));
+    }
+    this.chart.notes = payload.notes.map((n) => ({
+      ...n,
+      id: n.id || uid(),
+      points: n.points ? n.points.map((p) => ({ ...p })) : undefined,
+    }));
+    this.selectedIds.clear();
+    this.normalizeChart();
+    this.emit();
+  }
+
   // --- Selection & Bulk Power Tools ---
 
   getSelectedIds(): ReadonlySet<string> {

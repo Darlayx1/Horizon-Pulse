@@ -25,6 +25,8 @@ export class HitsoundSynth {
   private bakedBuffers = new Map<string, AudioBuffer>();
   private bakingPacks = new Set<HitsoundPack>();
   private canPrebake: boolean;
+  private lastHitWindowTime = -1;
+  private hitsInWindow = 0;
 
   constructor(ctx: AudioContext, initialVolume = 0.78, initialPack: HitsoundPack = 'crystal') {
     this.ctx = ctx;
@@ -46,10 +48,26 @@ export class HitsoundSynth {
     // Pre-generate crisp decaying white-noise buffer for tactile percussive transients
     this.noiseBuffer = this.buildNoiseBuffer(ctx);
 
+    const NativeAudioCtx =
+      typeof window !== 'undefined'
+        ? window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        : typeof AudioContext !== 'undefined'
+        ? AudioContext
+        : undefined;
+    const NativeOfflineCtx =
+      typeof window !== 'undefined'
+        ? window.OfflineAudioContext ||
+          (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+            .webkitOfflineAudioContext
+        : typeof OfflineAudioContext !== 'undefined'
+        ? OfflineAudioContext
+        : undefined;
+
     this.canPrebake =
-      typeof OfflineAudioContext !== 'undefined' &&
-      typeof AudioContext !== 'undefined' &&
-      ctx instanceof AudioContext;
+      typeof NativeOfflineCtx !== 'undefined' &&
+      typeof NativeAudioCtx !== 'undefined' &&
+      ctx instanceof NativeAudioCtx;
 
     if (this.canPrebake) {
       this.prebakePack(this.pack);
@@ -95,6 +113,15 @@ export class HitsoundSynth {
     if (grade === 'MISS') return;
     const now = this.ctx.currentTime;
 
+    // Polyphony guard: cap simultaneous hitsounds to 4 within an 8ms window (4 lanes max)
+    if (now - this.lastHitWindowTime < 0.008) {
+      if (this.hitsInWindow >= 4) return;
+      this.hitsInWindow++;
+    } else {
+      this.lastHitWindowTime = now;
+      this.hitsInWindow = 1;
+    }
+
     const cacheKey = `${this.pack}:${grade}:${grade === 'BAD' ? 'any' : kind}`;
     const baked = this.bakedBuffers.get(cacheKey);
     if (baked) {
@@ -137,6 +164,7 @@ export class HitsoundSynth {
     src.buffer = buffer;
     src.connect(this.gainNode);
     src.onended = () => {
+      src.onended = null;
       try {
         src.disconnect();
       } catch {
@@ -151,6 +179,16 @@ export class HitsoundSynth {
     this.bakingPacks.add(pack);
 
     const sr = this.ctx.sampleRate || 44100;
+    const OfflineCtx =
+      typeof window !== 'undefined'
+        ? window.OfflineAudioContext ||
+          (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+            .webkitOfflineAudioContext
+        : typeof OfflineAudioContext !== 'undefined'
+        ? OfflineAudioContext
+        : undefined;
+    if (!OfflineCtx) return;
+
     const renderOne = (
       cacheKey: string,
       durationSec: number,
@@ -158,7 +196,7 @@ export class HitsoundSynth {
     ) => {
       if (this.bakedBuffers.has(cacheKey)) return;
       try {
-        const offline = new OfflineAudioContext(1, Math.ceil(sr * durationSec), sr);
+        const offline = new OfflineCtx(1, Math.ceil(sr * durationSec), sr);
         const noise = this.buildNoiseBuffer(offline);
         scheduleFn(offline, offline.destination, noise);
         void offline
