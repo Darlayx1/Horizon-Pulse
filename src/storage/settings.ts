@@ -2,11 +2,16 @@ import type { GraphicsQuality, UserSettings } from '../types/gameplay';
 
 const SETTINGS_KEY = 'horizon-pulse:settings:v1';
 
-function detectDefaultQuality(): GraphicsQuality {
-  if (typeof navigator === 'undefined') return 'balanced';
-  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
-  const cores = navigator.hardwareConcurrency ?? 4;
-  if (mem <= 2 || cores <= 4) return 'battery';
+export function detectDefaultQuality(
+  nav: { deviceMemory?: number; hardwareConcurrency?: number } | undefined =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { deviceMemory?: number })
+      : undefined
+): GraphicsQuality {
+  if (!nav) return 'balanced';
+  const mem = nav.deviceMemory ?? 4;
+  const cores = nav.hardwareConcurrency ?? 4;
+  if (mem <= 2 || cores <= 2) return 'battery';
   if (mem >= 6 && cores >= 6) return 'high';
   return 'balanced';
 }

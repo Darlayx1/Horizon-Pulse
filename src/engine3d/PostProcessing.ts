@@ -6,10 +6,10 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { GraphicsQuality } from '../types/gameplay';
 
 /**
- * Adaptive Selective HDR Bloom Pipeline for 60 FPS Desktop & Mobile Rendering.
- * Uses a HalfFloat render target with threshold > 1.0 so ONLY HDR emissive
- * gameplay elements (notes, neon highway rails, judgment line, street lamps,
- * vending displays, hit sparks) emit soft bloom while sky & scenery stay crisp.
+ * High-Resolution MSAA + Interaction-Only Selective HDR Bloom Pipeline.
+ * Uses a multisampled HalfFloat render target (WebGL2 MSAA) with threshold 1.22
+ * so sky, matte highway, houses, and idle notes remain razor-sharp with zero fogging,
+ * while active tap/hold/slide HDR effects emit a crisp, controlled glow.
  */
 export class PostProcessingPipeline {
   private renderer: THREE.WebGLRenderer;
@@ -21,7 +21,7 @@ export class PostProcessingPipeline {
   private renderTarget: THREE.WebGLRenderTarget | null = null;
 
   private quality: GraphicsQuality = 'balanced';
-  private baseBloomStrength = 0.36;
+  private baseBloomStrength = 0.2;
   private enabled = true;
   private width = 1;
   private height = 1;
@@ -58,10 +58,10 @@ export class PostProcessingPipeline {
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(this.width, this.height);
 
-    const bloomScale = this.quality === 'high' ? 0.72 : 0.48;
+    const bloomScale = this.quality === 'high' ? 0.65 : 0.5;
     this.bloomPass.setSize(
-      Math.max(1, Math.floor(this.width * bloomScale)),
-      Math.max(1, Math.floor(this.height * bloomScale))
+      Math.max(1, Math.floor(this.width * dpr * bloomScale)),
+      Math.max(1, Math.floor(this.height * dpr * bloomScale))
     );
   }
 
@@ -72,9 +72,10 @@ export class PostProcessingPipeline {
     }
   }
 
-  setDynamicBoost(boost: number): void {
+  setDynamicBoost(interactionBoost: number): void {
     if (this.bloomPass) {
-      this.bloomPass.strength = this.baseBloomStrength + Math.max(0, Math.min(0.16, boost));
+      this.bloomPass.strength =
+        this.baseBloomStrength + Math.max(0, Math.min(0.14, interactionBoost));
     }
   }
 
@@ -108,51 +109,67 @@ export class PostProcessingPipeline {
   private rebuild(): void {
     this.disposeComposer();
 
-    // Battery mode renders directly without post-processing for guaranteed 60 FPS on entry phones
+    // Battery mode renders directly to the antialiased WebGL backbuffer for crisp 60 FPS
     if (this.quality === 'battery') {
       this.enabled = false;
       return;
     }
 
-    try {
-      const isWebGL2 = this.renderer.capabilities.isWebGL2;
-      const samples = isWebGL2 && this.quality === 'high' ? 4 : 0;
+    const dpr = this.renderer.getPixelRatio();
+    const physW = Math.max(1, Math.floor(this.width * dpr));
+    const physH = Math.max(1, Math.floor(this.height * dpr));
+    const isWebGL2 = this.renderer.capabilities.isWebGL2;
+    const maxSamples = Math.min(4, this.renderer.capabilities.maxSamples || 4);
+    const preferredSamples = isWebGL2 ? maxSamples : 0;
 
-      this.renderTarget = new THREE.WebGLRenderTarget(this.width, this.height, {
-        type: THREE.HalfFloatType,
-        samples,
-      });
+    const buildWithSamples = (samples: number): boolean => {
+      try {
+        this.renderTarget = new THREE.WebGLRenderTarget(physW, physH, {
+          type: THREE.HalfFloatType,
+          samples,
+        });
 
-      const composer = new EffectComposer(this.renderer, this.renderTarget);
-      composer.setPixelRatio(this.renderer.getPixelRatio());
-      composer.setSize(this.width, this.height);
+        const composer = new EffectComposer(this.renderer, this.renderTarget);
+        composer.setPixelRatio(dpr);
+        composer.setSize(this.width, this.height);
 
-      const renderPass = new RenderPass(this.scene, this.camera);
-      composer.addPass(renderPass);
+        const renderPass = new RenderPass(this.scene, this.camera);
+        composer.addPass(renderPass);
 
-      const bloomScale = this.quality === 'high' ? 0.72 : 0.48;
-      this.baseBloomStrength = this.quality === 'high' ? 0.48 : 0.39;
-      const bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(
-          Math.max(1, Math.floor(this.width * bloomScale)),
-          Math.max(1, Math.floor(this.height * bloomScale))
-        ),
-        this.baseBloomStrength, // tuned luminous bloom strength
-        0.54, // soft atmospheric halo radius
-        1.02 // selective HDR threshold: only emissive objects glow
-      );
-      composer.addPass(bloomPass);
+        const bloomScale = this.quality === 'high' ? 0.65 : 0.5;
+        this.baseBloomStrength = this.quality === 'high' ? 0.24 : 0.2;
+        const bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(
+            Math.max(1, Math.floor(physW * bloomScale)),
+            Math.max(1, Math.floor(physH * bloomScale))
+          ),
+          this.baseBloomStrength,
+          0.34, // tight precision halo radius (no screen wash)
+          1.22  // strictly HDR interaction elements trigger bloom
+        );
+        composer.addPass(bloomPass);
 
-      const outputPass = new OutputPass();
-      composer.addPass(outputPass);
+        const outputPass = new OutputPass();
+        composer.addPass(outputPass);
 
-      this.composer = composer;
-      this.bloomPass = bloomPass;
-      this.enabled = true;
-    } catch {
-      // Graceful fallback if HalfFloat render target is unsupported on an older GPU
-      this.disposeComposer();
-      this.enabled = false;
+        this.composer = composer;
+        this.bloomPass = bloomPass;
+        this.enabled = true;
+        return true;
+      } catch {
+        this.disposeComposer();
+        return false;
+      }
+    };
+
+    if (!buildWithSamples(preferredSamples)) {
+      if (preferredSamples > 0) {
+        if (!buildWithSamples(0)) {
+          this.enabled = false;
+        }
+      } else {
+        this.enabled = false;
+      }
     }
   }
 }

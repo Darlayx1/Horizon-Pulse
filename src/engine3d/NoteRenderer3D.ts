@@ -7,6 +7,14 @@ import {
 } from '../types/chart';
 import { LANE_WIDTH, PERFECT_LINE_Z, laneToX } from './HighwayTrack';
 
+export const NOTE_DIMENSIONS = {
+  width: LANE_WIDTH - 0.12,            // 1.56 (~93% of lane width, clear inter-lane gap)
+  depth: 0.88,                         // +57% deeper front-to-back for bold readability
+  height: 0.22,                        // solid 3D beveled thickness
+  holdRibbonWidth: LANE_WIDTH * 0.78,  // 1.31
+  slideRibbonHalfWidth: LANE_WIDTH * 0.41, // total width 1.38
+} as const;
+
 export interface NoteVisualState {
   status: 'pending' | 'active' | 'done' | 'missed';
   /** For active slides: smooth interpolated current target lane */
@@ -33,6 +41,7 @@ interface HoldVisual {
   tailCap: THREE.Mesh;
   releaseRing: THREE.Mesh;
   releaseRingMat: THREE.MeshBasicMaterial;
+  isAdditive: boolean;
 }
 
 interface SlideVisual {
@@ -43,15 +52,14 @@ interface SlideVisual {
   tail: THREE.Mesh;
   guideOrb: THREE.Mesh;
   points: SlidePoint[];
+  isAdditive: boolean;
 }
 
 /**
- * High-Contrast 3D Beveled Note Renderer for Horizon Pulse:
- * - Tap Notes: gleaming 3D beveled gold bars with luminous top edge & soft asphalt reflection
- * - Flick / Special Notes: glowing neon cyan beveled bars with crisp directional chevron arrows (`^^`)
- * - Hold Notes: golden beveled cap + translucent neon gold ribbon that blazes brightly while held + release ring
- * - Slide Notes: curved pink-magenta neon ribbon with glowing edges + luminous guide orb at z = 0
- * - Simultaneous Bars: crisp white-gold connector bar bridging simultaneous multi-lane notes
+ * Wide, Crisp, High-Contrast 3D Beveled Note Renderer for Horizon Pulse:
+ * - Idle notes are solid, wide, and razor-sharp without hazy bloom or asphalt under-glow.
+ * - Active interactions (holding a Hold ribbon or gliding a Slide ribbon) transition
+ *   dynamically into vivid HDR energy glow + release rings + glowing guide orbs.
  */
 export class NoteRenderer3D {
   readonly group = new THREE.Group();
@@ -62,10 +70,9 @@ export class NoteRenderer3D {
   private slideMap = new Map<string, SlideVisual>();
   private simBars: SimultaneousBarEntry[] = [];
 
-  // Shared beveled geometries & procedural textures
+  // Shared beveled geometries & high-res procedural textures
   private beveledNoteGeo: THREE.ExtrudeGeometry;
   private topPlateGeo: THREE.PlaneGeometry;
-  private underGlowGeo: THREE.PlaneGeometry;
   private arrowTrailGeo: THREE.PlaneGeometry;
   private releaseRingGeo: THREE.RingGeometry;
   private orbGeo: THREE.SphereGeometry;
@@ -74,15 +81,13 @@ export class NoteRenderer3D {
   private goldRibbonTex: THREE.CanvasTexture;
   private pinkRibbonTex: THREE.CanvasTexture;
 
-  // High-contrast HDR-tuned materials (emissive > 1.0 triggers selective bloom cleanly)
+  // Crisp non-blooming idle materials (emissive well below bloom threshold 1.22)
   private goldTapMat: THREE.MeshStandardMaterial;
   private goldTopMat: THREE.MeshBasicMaterial;
-  private goldUnderGlowMat: THREE.MeshBasicMaterial;
 
   private specialCyanMat: THREE.MeshStandardMaterial;
   private specialArrowTopMat: THREE.MeshBasicMaterial;
   private specialArrowTrailMat: THREE.MeshBasicMaterial;
-  private cyanUnderGlowMat: THREE.MeshBasicMaterial;
 
   private holdTailMat: THREE.MeshStandardMaterial;
   private slideCapMat: THREE.MeshStandardMaterial;
@@ -90,109 +95,92 @@ export class NoteRenderer3D {
   private orbMat: THREE.MeshBasicMaterial;
   private simBarMat: THREE.MeshBasicMaterial;
 
+  private noteTopY: number;
   private unitsPerMs = 0.045;
   private visibleAheadZ = -118;
   private cullBehindZ = 2.2;
 
-  constructor() {
-    const noteW = LANE_WIDTH - 0.24; // 1.44
-    const noteD = 0.56;
+  constructor(maxAnisotropy = 4) {
+    const { width: noteW, depth: noteD, height: noteH } = NOTE_DIMENSIONS;
+    this.noteTopY = noteH + 0.005;
 
-    this.beveledNoteGeo = this.createBeveledNoteGeometry(noteW, noteD, 0.14);
-    this.topPlateGeo = new THREE.PlaneGeometry(noteW * 0.86, noteD * 0.72);
-    this.underGlowGeo = new THREE.PlaneGeometry(noteW * 1.18, noteD * 1.9);
-    this.arrowTrailGeo = new THREE.PlaneGeometry(noteW * 0.68, 1.45);
-    this.releaseRingGeo = new THREE.RingGeometry(0.46, 0.64, 28);
-    this.orbGeo = new THREE.SphereGeometry(0.36, 16, 12);
-    this.simBarGeo = new THREE.BoxGeometry(1, 0.075, 0.12);
+    this.beveledNoteGeo = this.createBeveledNoteGeometry(noteW, noteD, noteH);
+    this.topPlateGeo = new THREE.PlaneGeometry(noteW * 0.86, noteD * 0.7);
+    this.arrowTrailGeo = new THREE.PlaneGeometry(noteW * 0.66, 1.35);
+    this.releaseRingGeo = new THREE.RingGeometry(0.52, 0.72, 32);
+    this.orbGeo = new THREE.SphereGeometry(0.38, 20, 14);
+    this.simBarGeo = new THREE.BoxGeometry(1, 0.085, 0.16);
 
-    const softGlowTex = this.createSoftUnderGlowTexture();
-    const arrowIconTex = this.createChevronArrowTexture();
-    const arrowTrailTex = this.createArrowTrailTexture();
-    this.goldRibbonTex = this.createNeonRibbonTexture('#ffe066', '#fff7cc');
-    this.pinkRibbonTex = this.createNeonRibbonTexture('#ff5ca8', '#ffe4f2');
+    const arrowIconTex = this.createChevronArrowTexture(maxAnisotropy);
+    const arrowTrailTex = this.createArrowTrailTexture(maxAnisotropy);
+    this.goldRibbonTex = this.createRibbonTexture('#f5c542', '#fff4c4', maxAnisotropy);
+    this.pinkRibbonTex = this.createRibbonTexture('#f45b9e', '#ffe0f0', maxAnisotropy);
 
-    // 1. Tap Note — Bright Beveled Gold with HDR glow
+    // 1. Tap Note — Solid, crisp golden beveled bar (non-blooming idle)
     this.goldTapMat = new THREE.MeshStandardMaterial({
-      color: '#ffd854',
-      emissive: new THREE.Color('#ffa219'),
-      emissiveIntensity: 1.42,
-      roughness: 0.14,
-      metalness: 0.34,
+      color: '#f7c948',
+      emissive: new THREE.Color('#b4690e'),
+      emissiveIntensity: 0.26,
+      roughness: 0.34,
+      metalness: 0.18,
     });
     this.goldTopMat = new THREE.MeshBasicMaterial({
-      color: '#fffbeb',
+      color: '#fff4c4',
       transparent: true,
-      opacity: 0.95,
-    });
-    this.goldUnderGlowMat = new THREE.MeshBasicMaterial({
-      map: softGlowTex,
-      color: '#ffc645',
-      transparent: true,
-      opacity: 0.52,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+      opacity: 0.9,
     });
 
-    // 2. Flick / Special Note — Electric Cyan + Crisp Upward Directional Chevron Icon
+    // 2. Flick / Special Note — Crisp Electric Cyan + High-Res Directional Chevron Icon
     this.specialCyanMat = new THREE.MeshStandardMaterial({
-      color: '#52eeff',
-      emissive: new THREE.Color('#0ea5e9'),
-      emissiveIntensity: 1.64,
-      roughness: 0.14,
-      metalness: 0.28,
+      color: '#22d3ee',
+      emissive: new THREE.Color('#0284c7'),
+      emissiveIntensity: 0.3,
+      roughness: 0.32,
+      metalness: 0.18,
     });
     this.specialArrowTopMat = new THREE.MeshBasicMaterial({
       map: arrowIconTex,
       color: '#ffffff',
       transparent: true,
-      opacity: 0.99,
+      opacity: 0.98,
       depthWrite: false,
     });
     this.specialArrowTrailMat = new THREE.MeshBasicMaterial({
       map: arrowTrailTex,
       color: '#38e8ff',
       transparent: true,
-      opacity: 0.86,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.cyanUnderGlowMat = new THREE.MeshBasicMaterial({
-      map: softGlowTex,
-      color: '#38e8ff',
-      transparent: true,
-      opacity: 0.58,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.56,
       depthWrite: false,
     });
 
-    // 3. Hold Release Cap & Slide Pink Caps
+    // 3. Hold Release Cap & Slide Pink Caps (crisp & solid idle)
     this.holdTailMat = new THREE.MeshStandardMaterial({
-      color: '#fff3a1',
-      emissive: new THREE.Color('#f59e0b'),
-      emissiveIntensity: 1.45,
-      roughness: 0.15,
-      metalness: 0.22,
+      color: '#fde070',
+      emissive: new THREE.Color('#b45309'),
+      emissiveIntensity: 0.26,
+      roughness: 0.34,
+      metalness: 0.16,
     });
     this.slideCapMat = new THREE.MeshStandardMaterial({
-      color: '#ff70b8',
-      emissive: new THREE.Color('#ec4899'),
-      emissiveIntensity: 1.38,
-      roughness: 0.16,
-      metalness: 0.24,
+      color: '#f45b9e',
+      emissive: new THREE.Color('#be185d'),
+      emissiveIntensity: 0.28,
+      roughness: 0.34,
+      metalness: 0.16,
     });
     this.pinkTopMat = new THREE.MeshBasicMaterial({
-      color: '#fff0f7',
+      color: '#ffe4f2',
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.9,
     });
+    // Interaction-only HDR guide orb (only visible while actively sliding)
     this.orbMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#ffd4eb').multiplyScalar(1.4),
+      color: new THREE.Color('#ff8ec7').lerp(new THREE.Color('#ffffff'), 0.45).multiplyScalar(1.65),
     });
     this.simBarMat = new THREE.MeshBasicMaterial({
-      color: '#fff9e0',
+      color: '#f8fafc',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.88,
     });
   }
 
@@ -231,7 +219,7 @@ export class NoteRenderer3D {
     this.notes = [...notes].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
     const simIds = findSimultaneousNoteIds(this.notes);
 
-    // 1. Build 3D beveled meshes for each note
+    // 1. Build wide 3D beveled meshes for each note
     for (let i = 0; i < this.notes.length; i++) {
       const n = this.notes[i];
       const visualKind = resolveNoteVisualKind(n, simIds.has(n.id), i);
@@ -246,33 +234,23 @@ export class NoteRenderer3D {
         );
         g.add(body);
 
-        // Top glossy plate or directional arrow chevron icon
         const topPlate = new THREE.Mesh(
           this.topPlateGeo,
           isSpecial ? this.specialArrowTopMat : this.goldTopMat
         );
         topPlate.rotation.x = -Math.PI / 2;
-        topPlate.position.y = 0.145;
+        topPlate.position.y = this.noteTopY;
         g.add(topPlate);
 
-        // Soft glowing reflection on the wet asphalt directly beneath the note
-        const under = new THREE.Mesh(
-          this.underGlowGeo,
-          isSpecial ? this.cyanUnderGlowMat : this.goldUnderGlowMat
-        );
-        under.rotation.x = -Math.PI / 2;
-        under.position.y = -0.06;
-        g.add(under);
-
-        // Special/Flick notes also carry a glowing cyan arrow wake behind them
+        // Special/Flick notes carry a clean directional chevron wake behind them
         if (isSpecial) {
           const trail = new THREE.Mesh(this.arrowTrailGeo, this.specialArrowTrailMat);
           trail.rotation.x = -Math.PI / 2;
-          trail.position.set(0, 0.02, -0.95);
+          trail.position.set(0, 0.025, -1.05);
           g.add(trail);
         }
 
-        g.position.set(laneToX(n.lane), 0.1, -999);
+        g.position.set(laneToX(n.lane), 0.045, -999);
         g.visible = false;
         this.group.add(g);
         this.tapMap.set(n.id, { group: g });
@@ -282,43 +260,42 @@ export class NoteRenderer3D {
         const head = new THREE.Mesh(this.beveledNoteGeo, this.goldTapMat);
         const headTop = new THREE.Mesh(this.topPlateGeo, this.goldTopMat);
         headTop.rotation.x = -Math.PI / 2;
-        headTop.position.y = 0.145;
+        headTop.position.y = this.noteTopY;
         head.add(headTop);
 
-        // Translucent luminous Gold Neon Ribbon
-        const bodyGeo = new THREE.PlaneGeometry(LANE_WIDTH * 0.68, 1);
+        // Clean wide Gold Ribbon (NormalBlending idle; switches to HDR Additive glow while actively held)
+        const bodyGeo = new THREE.PlaneGeometry(NOTE_DIMENSIONS.holdRibbonWidth, 1);
         const bodyMat = new THREE.MeshBasicMaterial({
           map: this.goldRibbonTex,
-          color: '#ffd859',
+          color: '#f5c542',
           transparent: true,
-          opacity: 0.78,
+          opacity: 0.72,
           side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
+          blending: THREE.NormalBlending,
           depthWrite: false,
         });
         const body = new THREE.Mesh(bodyGeo, bodyMat);
         body.rotation.x = -Math.PI / 2;
-        body.position.y = 0.085;
+        body.position.y = 0.065;
 
-        // Distinct glowing Gold Release Cap at the tail end
         const tailCap = new THREE.Mesh(this.beveledNoteGeo, this.holdTailMat);
         const tailTop = new THREE.Mesh(this.topPlateGeo, this.goldTopMat);
         tailTop.rotation.x = -Math.PI / 2;
-        tailTop.position.y = 0.145;
+        tailTop.position.y = this.noteTopY;
         tailCap.add(tailTop);
 
-        // Shrinking precision ring around the Release Cap
+        // Interaction-only HDR shrinking precision ring around the Release Cap
         const releaseRingMat = new THREE.MeshBasicMaterial({
-          color: new THREE.Color('#ffe87a').multiplyScalar(1.35),
+          color: new THREE.Color('#ffe87a').multiplyScalar(1.6),
           transparent: true,
-          opacity: 0.9,
+          opacity: 0.92,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         const releaseRing = new THREE.Mesh(this.releaseRingGeo, releaseRingMat);
         releaseRing.rotation.x = -Math.PI / 2;
-        releaseRing.position.y = 0.15;
+        releaseRing.position.y = 0.18;
 
         g.add(body, head, tailCap, releaseRing);
         g.visible = false;
@@ -331,6 +308,7 @@ export class NoteRenderer3D {
           tailCap,
           releaseRing,
           releaseRingMat,
+          isAdditive: false,
         });
       } else if (n.type === 'slide') {
         const pts =
@@ -342,46 +320,56 @@ export class NoteRenderer3D {
               ];
 
         const g = new THREE.Group();
+        // Clean wide Pink Ribbon (NormalBlending idle; switches to HDR Additive glow while actively gliding)
         const ribbonMat = new THREE.MeshBasicMaterial({
           map: this.pinkRibbonTex,
-          color: '#ff66b2',
+          color: '#f45b9e',
           transparent: true,
-          opacity: 0.84,
+          opacity: 0.76,
           side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
+          blending: THREE.NormalBlending,
           depthWrite: false,
         });
         const ribbonGeo = this.buildSlideRibbonGeometry(pts, n.timeMs);
         const ribbon = new THREE.Mesh(ribbonGeo, ribbonMat);
-        ribbon.position.y = 0.095;
+        ribbon.position.y = 0.072;
 
         const head = new THREE.Mesh(this.beveledNoteGeo, this.slideCapMat);
         const headTop = new THREE.Mesh(this.topPlateGeo, this.pinkTopMat);
         headTop.rotation.x = -Math.PI / 2;
-        headTop.position.y = 0.145;
+        headTop.position.y = this.noteTopY;
         head.add(headTop);
-        head.position.set(laneToX(pts[0].lane), 0.1, 0);
+        head.position.set(laneToX(pts[0].lane), 0.045, 0);
 
         const lastPt = pts[pts.length - 1];
         const tail = new THREE.Mesh(this.beveledNoteGeo, this.slideCapMat);
         const tailTop = new THREE.Mesh(this.topPlateGeo, this.pinkTopMat);
         tailTop.rotation.x = -Math.PI / 2;
-        tailTop.position.y = 0.145;
+        tailTop.position.y = this.noteTopY;
         tail.add(tailTop);
         tail.position.set(
           laneToX(lastPt.lane),
-          0.1,
+          0.045,
           -(lastPt.timeMs - n.timeMs) * this.unitsPerMs
         );
 
         const guideOrb = new THREE.Mesh(this.orbGeo, this.orbMat);
-        guideOrb.position.set(laneToX(pts[0].lane), 0.34, PERFECT_LINE_Z);
+        guideOrb.position.set(laneToX(pts[0].lane), 0.36, PERFECT_LINE_Z);
         guideOrb.visible = false;
 
         g.add(ribbon, head, tail, guideOrb);
         g.visible = false;
         this.group.add(g);
-        this.slideMap.set(n.id, { group: g, ribbon, ribbonMat, head, tail, guideOrb, points: pts });
+        this.slideMap.set(n.id, {
+          group: g,
+          ribbon,
+          ribbonMat,
+          head,
+          tail,
+          guideOrb,
+          points: pts,
+          isAdditive: false,
+        });
       }
     }
 
@@ -403,13 +391,13 @@ export class NoteRenderer3D {
       const maxLane = Math.max(...lanes);
       if (minLane === maxLane) continue;
 
-      const xA = laneToX(minLane) - (LANE_WIDTH - 0.24) * 0.5;
-      const xB = laneToX(maxLane) + (LANE_WIDTH - 0.24) * 0.5;
+      const xA = laneToX(minLane) - NOTE_DIMENSIONS.width * 0.5;
+      const xB = laneToX(maxLane) + NOTE_DIMENSIONS.width * 0.5;
       const span = xB - xA;
 
       const bar = new THREE.Mesh(this.simBarGeo, this.simBarMat);
       bar.scale.set(span, 1, 1);
-      bar.position.set((xA + xB) * 0.5, 0.14, -999);
+      bar.position.set((xA + xB) * 0.5, 0.145, -999);
       bar.visible = false;
       this.group.add(bar);
 
@@ -433,7 +421,7 @@ export class NoteRenderer3D {
       const lastPt = vis.points[vis.points.length - 1];
       vis.tail.position.set(
         laneToX(lastPt.lane),
-        0.1,
+        0.045,
         -(lastPt.timeMs - note.timeMs) * this.unitsPerMs
       );
     }
@@ -488,25 +476,37 @@ export class NoteRenderer3D {
             : headZRaw;
         const bodyLen = Math.max(0.05, headZ - tailZ);
 
-        vis.head.position.set(x, 0.1, headZ);
+        vis.head.position.set(x, 0.045, headZ);
         vis.head.visible = status !== 'active';
 
-        vis.body.position.set(x, 0.085, (headZ + tailZ) * 0.5);
+        vis.body.position.set(x, 0.065, (headZ + tailZ) * 0.5);
         vis.body.scale.set(1, bodyLen, 1);
         if (status === 'active') {
-          // Glows intensely bright HDR gold while actively held!
-          vis.bodyMat.color.set('#fff099').multiplyScalar(1.55);
-          vis.bodyMat.opacity = 0.98;
-        } else if (status === 'missed') {
-          vis.bodyMat.color.set('#64748b');
-          vis.bodyMat.opacity = 0.32;
+          if (!vis.isAdditive) {
+            vis.bodyMat.blending = THREE.AdditiveBlending;
+            vis.bodyMat.needsUpdate = true;
+            vis.isAdditive = true;
+          }
+          // Vibrant HDR gold energy ONLY while actively held
+          vis.bodyMat.color.set('#fff099').multiplyScalar(1.65);
+          vis.bodyMat.opacity = 0.96;
         } else {
-          vis.bodyMat.color.set('#ffd44d');
-          vis.bodyMat.opacity = 0.78;
+          if (vis.isAdditive) {
+            vis.bodyMat.blending = THREE.NormalBlending;
+            vis.bodyMat.needsUpdate = true;
+            vis.isAdditive = false;
+          }
+          if (status === 'missed') {
+            vis.bodyMat.color.set('#64748b');
+            vis.bodyMat.opacity = 0.32;
+          } else {
+            vis.bodyMat.color.set('#f5c542');
+            vis.bodyMat.opacity = 0.72;
+          }
         }
 
-        vis.tailCap.position.set(x, 0.1, tailZ);
-        vis.releaseRing.position.set(x, 0.15, tailZ);
+        vis.tailCap.position.set(x, 0.045, tailZ);
+        vis.releaseRing.position.set(x, 0.18, tailZ);
 
         const msToRelease = endMs - songTimeMs;
         if (status === 'active' && msToRelease < 450 && msToRelease > -180) {
@@ -538,19 +538,32 @@ export class NoteRenderer3D {
         vis.head.visible = status !== 'active';
 
         if (status === 'active') {
-          vis.ribbonMat.color.set('#ff99cc').multiplyScalar(1.55);
-          vis.ribbonMat.opacity = 0.98;
-        } else if (status === 'missed') {
-          vis.ribbonMat.color.set('#64748b');
-          vis.ribbonMat.opacity = 0.32;
+          if (!vis.isAdditive) {
+            vis.ribbonMat.blending = THREE.AdditiveBlending;
+            vis.ribbonMat.needsUpdate = true;
+            vis.isAdditive = true;
+          }
+          // Vibrant HDR pink energy ONLY while actively gliding
+          vis.ribbonMat.color.set('#ff99cc').multiplyScalar(1.65);
+          vis.ribbonMat.opacity = 0.96;
         } else {
-          vis.ribbonMat.color.set('#ff66b2');
-          vis.ribbonMat.opacity = 0.84;
+          if (vis.isAdditive) {
+            vis.ribbonMat.blending = THREE.NormalBlending;
+            vis.ribbonMat.needsUpdate = true;
+            vis.isAdditive = false;
+          }
+          if (status === 'missed') {
+            vis.ribbonMat.color.set('#64748b');
+            vis.ribbonMat.opacity = 0.32;
+          } else {
+            vis.ribbonMat.color.set('#f45b9e');
+            vis.ribbonMat.opacity = 0.76;
+          }
         }
 
         if (status === 'active' && st?.currentGuideLane !== undefined) {
           vis.guideOrb.visible = true;
-          vis.guideOrb.position.set(laneToX(st.currentGuideLane), 0.34, PERFECT_LINE_Z - headZ);
+          vis.guideOrb.position.set(laneToX(st.currentGuideLane), 0.36, PERFECT_LINE_Z - headZ);
           const orbPulse = 1.0 + Math.sin(songTimeMs * 0.024) * 0.16;
           vis.guideOrb.scale.setScalar(orbPulse);
         } else {
@@ -580,12 +593,15 @@ export class NoteRenderer3D {
   }
 
   /**
-   * Creates a beveled rounded-rectangle 3D note geometry lying flat in XZ with gleaming angled edges.
+   * Creates a wide, bold, smoothly beveled rounded-rectangle 3D note geometry sitting flush at y = 0..h.
    */
   private createBeveledNoteGeometry(w: number, d: number, h: number): THREE.ExtrudeGeometry {
-    const hw = w * 0.5 - 0.05;
-    const hd = d * 0.5 - 0.05;
-    const r = 0.09;
+    const bevelSize = 0.055;
+    const bevelThickness = 0.055;
+    const extrudeDepth = Math.max(0.04, h - bevelThickness * 2);
+    const hw = w * 0.5 - bevelSize;
+    const hd = d * 0.5 - bevelSize;
+    const r = 0.11;
 
     const shape = new THREE.Shape();
     shape.moveTo(-hw + r, -hd);
@@ -599,26 +615,26 @@ export class NoteRenderer3D {
     shape.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
 
     const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: h * 0.58,
+      depth: extrudeDepth,
       bevelEnabled: true,
-      bevelThickness: 0.048,
-      bevelSize: 0.048,
-      bevelSegments: 2,
-      curveSegments: 4,
+      bevelThickness,
+      bevelSize,
+      bevelSegments: 3,
+      curveSegments: 6,
     });
-    // Rotate so extrusion lies upward along +Y and center cleanly around y = 0..0.14
+    // Rotate so extrusion lies upward along +Y and base sits cleanly at y = 0..h
     geo.rotateX(-Math.PI / 2);
-    geo.translate(0, 0.02, 0);
+    geo.translate(0, bevelThickness, 0);
     geo.computeVertexNormals();
     return geo;
   }
 
   /**
-   * Generates a smooth curved 3D ribbon mesh with clean UVs for luminous pink neon edge styling.
+   * Generates a wide smooth curved 3D ribbon mesh with clean UVs for Slide notes.
    */
   private buildSlideRibbonGeometry(points: SlidePoint[], startTimeMs: number): THREE.BufferGeometry {
-    const halfWidth = LANE_WIDTH * 0.36;
-    const samplesPerSeg = 14;
+    const halfWidth = NOTE_DIMENSIONS.slideRibbonHalfWidth;
+    const samplesPerSeg = 16;
     const vertices: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
@@ -665,115 +681,106 @@ export class NoteRenderer3D {
   }
 
   /**
-   * High-contrast double upward chevron icon (`^^`) for Special / Flick Cyan notes.
+   * High-resolution 512x256 double upward chevron icon (`^^`) for Special / Flick Cyan notes.
    */
-  private createChevronArrowTexture(): THREE.CanvasTexture {
+  private createChevronArrowTexture(maxAnisotropy: number): THREE.CanvasTexture {
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 128;
+    c.width = 512;
+    c.height = 256;
     const ctx = c.getContext('2d')!;
-    ctx.clearRect(0, 0, 256, 128);
+    ctx.clearRect(0, 0, 512, 256);
 
-    // Subtle luminous cyan bevel inset
-    ctx.strokeStyle = 'rgba(224,250,255,0.65)';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(10, 10, 236, 108);
+    ctx.strokeStyle = 'rgba(224,250,255,0.72)';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(18, 18, 476, 220);
 
-    // Crisp double upward chevron arrows
     ctx.strokeStyle = '#ffffff';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 13;
+    ctx.lineWidth = 24;
 
     const drawChevron = (cy: number) => {
       ctx.beginPath();
-      ctx.moveTo(86, cy + 20);
-      ctx.lineTo(128, cy - 16);
-      ctx.lineTo(170, cy + 20);
+      ctx.moveTo(168, cy + 40);
+      ctx.lineTo(256, cy - 32);
+      ctx.lineTo(344, cy + 40);
       ctx.stroke();
     };
-    drawChevron(46);
-    drawChevron(78);
+    drawChevron(92);
+    drawChevron(156);
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
     return tex;
   }
 
   /**
-   * Glowing directional arrow wake trailing behind Special / Flick Cyan notes.
+   * Crisp directional arrow wake trailing behind Special / Flick Cyan notes.
    */
-  private createArrowTrailTexture(): THREE.CanvasTexture {
+  private createArrowTrailTexture(maxAnisotropy: number): THREE.CanvasTexture {
     const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 256;
+    c.width = 256;
+    c.height = 512;
     const ctx = c.getContext('2d')!;
-    ctx.clearRect(0, 0, 128, 256);
+    ctx.clearRect(0, 0, 256, 512);
 
-    const bg = ctx.createLinearGradient(0, 256, 0, 0);
-    bg.addColorStop(0, 'rgba(56,232,255,0.72)');
-    bg.addColorStop(0.6, 'rgba(56,232,255,0.22)');
+    const bg = ctx.createLinearGradient(0, 512, 0, 0);
+    bg.addColorStop(0, 'rgba(56,232,255,0.58)');
+    bg.addColorStop(0.55, 'rgba(56,232,255,0.16)');
     bg.addColorStop(1, 'rgba(56,232,255,0)');
     ctx.fillStyle = bg;
-    ctx.fillRect(14, 0, 100, 256);
+    ctx.fillRect(28, 0, 200, 512);
 
-    // Subtle chevron markings along wake
-    ctx.strokeStyle = 'rgba(230,252,255,0.85)';
-    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(230,252,255,0.86)';
+    ctx.lineWidth = 14;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (const cy of [185, 130]) {
+    for (const cy of [368, 256]) {
       ctx.beginPath();
-      ctx.moveTo(34, cy + 16);
-      ctx.lineTo(64, cy - 14);
-      ctx.lineTo(94, cy + 16);
+      ctx.moveTo(68, cy + 32);
+      ctx.lineTo(128, cy - 28);
+      ctx.lineTo(188, cy + 32);
       ctx.stroke();
     }
 
-    return new THREE.CanvasTexture(c);
-  }
-
-  /**
-   * Translucent neon ribbon texture with bright luminous rails on left & right edges.
-   */
-  private createNeonRibbonTexture(coreColor: string, edgeColor: string): THREE.CanvasTexture {
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 64;
-    const ctx = c.getContext('2d')!;
-    const g = ctx.createLinearGradient(0, 0, 128, 0);
-    g.addColorStop(0, 'rgba(255,255,255,0)');
-    g.addColorStop(0.08, edgeColor);
-    g.addColorStop(0.18, coreColor);
-    g.addColorStop(0.5, 'rgba(255,255,255,0.48)');
-    g.addColorStop(0.82, coreColor);
-    g.addColorStop(0.92, edgeColor);
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 128, 64);
-
-    // Extra crisp white edge rails
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    ctx.fillRect(9, 0, 5, 64);
-    ctx.fillRect(114, 0, 5, 64);
-
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
     return tex;
   }
 
-  private createSoftUnderGlowTexture(): THREE.CanvasTexture {
+  /**
+   * Crisp 256x64 ribbon texture with sharp high-contrast rails on left & right edges.
+   */
+  private createRibbonTexture(
+    coreColor: string,
+    edgeColor: string,
+    maxAnisotropy: number
+  ): THREE.CanvasTexture {
     const c = document.createElement('canvas');
-    c.width = 64;
+    c.width = 256;
     c.height = 64;
     const ctx = c.getContext('2d')!;
-    const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 32);
-    g.addColorStop(0, 'rgba(255,255,255,0.9)');
-    g.addColorStop(0.45, 'rgba(255,255,255,0.38)');
+    const g = ctx.createLinearGradient(0, 0, 256, 0);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.05, edgeColor);
+    g.addColorStop(0.14, coreColor);
+    g.addColorStop(0.5, 'rgba(255,255,255,0.44)');
+    g.addColorStop(0.86, coreColor);
+    g.addColorStop(0.95, edgeColor);
     g.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 64, 64);
-    return new THREE.CanvasTexture(c);
+    ctx.fillRect(0, 0, 256, 64);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.fillRect(14, 0, 10, 64);
+    ctx.fillRect(232, 0, 10, 64);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
+    return tex;
   }
 }
 

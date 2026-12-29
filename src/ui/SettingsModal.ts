@@ -63,9 +63,9 @@ export function openSettingsModal(
         <div class="setting-item">
           <div class="setting-item-head"><span>Kualitas Grafis 3D</span></div>
           <select id="set-quality" class="input-compact">
-            <option value="high" ${settings.graphicsQuality === 'high' ? 'selected' : ''}>Tinggi (Retina & Partikel)</option>
-            <option value="balanced" ${settings.graphicsQuality === 'balanced' ? 'selected' : ''}>Seimbang (Rekomendasi HP)</option>
-            <option value="battery" ${settings.graphicsQuality === 'battery' ? 'selected' : ''}>Hemat Baterai (60 FPS)</option>
+            <option value="high" ${settings.graphicsQuality === 'high' ? 'selected' : ''}>Tinggi (Ultra Tajam & Shadow Penuh)</option>
+            <option value="balanced" ${settings.graphicsQuality === 'balanced' ? 'selected' : ''}>Seimbang (Tajam, MSAA & Shadow)</option>
+            <option value="battery" ${settings.graphicsQuality === 'battery' ? 'selected' : ''}>Hemat Baterai (Tajam 60 FPS)</option>
           </select>
         </div>
 
