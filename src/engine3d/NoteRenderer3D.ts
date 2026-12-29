@@ -91,8 +91,8 @@ export class NoteRenderer3D {
   private simBarMat: THREE.MeshBasicMaterial;
 
   private unitsPerMs = 0.045;
-  private visibleAheadZ = -112;
-  private cullBehindZ = 7.5;
+  private visibleAheadZ = -118;
+  private cullBehindZ = 4.2;
 
   constructor() {
     const noteW = LANE_WIDTH - 0.24; // 1.44
@@ -458,6 +458,12 @@ export class NoteRenderer3D {
         }
         vis.group.visible = true;
         vis.group.position.z = z;
+        if (z > 1.0) {
+          const s = Math.max(0.05, 1 - (z - 1.0) / (this.cullBehindZ - 1.0));
+          vis.group.scale.set(s, s, s);
+        } else {
+          vis.group.scale.set(1, 1, 1);
+        }
       } else if (n.type === 'hold') {
         const vis = this.holdMap.get(n.id);
         if (!vis) continue;

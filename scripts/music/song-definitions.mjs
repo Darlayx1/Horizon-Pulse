@@ -10,6 +10,8 @@
  */
 
 import { MidiTrackBuilder, encodeMidiFile } from './midi-writer.mjs';
+import { buildAllFourDifficultyCharts } from './chart-artisan.mjs';
+import { createNewStudioSongs } from './new-songs.mjs';
 
 // General MIDI Drum Map (Channel 9)
 const DRUM = {
@@ -234,7 +236,18 @@ function addGrooveBar(tracks, barBeat, chordSym, style, barIndex, section, accen
       const idx = style.arp === '16th'
         ? [0, 1, 2, 3, 4, 3, 2, 1][i % 8]
         : [0, 2, 1, 3, 2, 4, 3, 1][i % 8];
-      arpTrack.addNote(up[idx % up.length], barBeat + i * stepDur, stepDur * 0.85, 58 + (i % 4 === 0 ? 14 : 0));
+      const pitch = up[idx % up.length];
+      arpTrack.addNote(pitch, barBeat + i * stepDur, stepDur * 0.85, 58 + (i % 4 === 0 ? 14 : 0));
+      if (tracks.counterEvents && (steps === 8 || i % 2 === 0)) {
+        tracks.counterEvents.push({
+          beat: barBeat + i * stepDur,
+          dur: 0.5,
+          pitch: pitch + 12,
+          vel: 90,
+          section,
+          layer: 'counter',
+        });
+      }
     }
   }
 
@@ -1334,12 +1347,22 @@ function composeStarlightOverdrive() {
     midiBuffer: encodeMidiFile([tempoTrack, leadTrack, soloTrack, chordTrack, bassTrack, arpTrack, padTrack, drumTrack]),
     melodyEvents,
     accentLog,
-    levels: { normal: 7, hard: 10 },
+    levels: { easy: 4, normal: 7, hard: 10, expert: 13 },
   };
 }
 
 export function createAllBuiltinSongs() {
-  const composers = [
+  const newStudioSongs = createNewStudioSongs();
+
+  const classicLevelMap = {
+    'sunlit-morning': { easy: 2, normal: 4, hard: 6, expert: 8 },
+    'sakura-drift': { easy: 2, normal: 5, hard: 7, expert: 10 },
+    'amber-boulevard': { easy: 3, normal: 5, hard: 8, expert: 10 },
+    'autumn-velocity': { easy: 3, normal: 6, hard: 9, expert: 11 },
+    'starlight-overdrive': { easy: 4, normal: 7, hard: 10, expert: 13 },
+  };
+
+  const classicComposers = [
     composeSunlitMorning,
     composeSakuraDrift,
     composeAmberBoulevard,
@@ -1347,24 +1370,39 @@ export function createAllBuiltinSongs() {
     composeStarlightOverdrive,
   ];
 
-  return composers.map((fn) => {
+  const classicSongs = classicComposers.map((fn) => {
     const raw = fn();
-    const normalChart = buildChartFromMusicalEvents({
-      ...raw,
-      difficulty: 'normal',
-      level: raw.levels.normal,
-    });
-    const hardChart = buildChartFromMusicalEvents({
-      ...raw,
-      difficulty: 'hard',
-      level: raw.levels.hard,
-    });
+    const upgradedLevels = classicLevelMap[raw.songId] ?? { easy: 2, normal: 5, hard: 8, expert: 11 };
+    // Synthesize light rhythmic counter-events on Chorus/FinalChorus downbeats & offbeats for Expert craft
+    const counterEvents = [];
+    for (const ev of raw.melodyEvents) {
+      if ((ev.section === 'chorusA' || ev.section === 'finalChorus' || ev.section === 'preChorus') && ev.dur >= 0.75) {
+        counterEvents.push({
+          beat: ev.beat + 0.5,
+          dur: 0.5,
+          pitch: ev.pitch - 2,
+          vel: 94,
+          section: ev.section,
+          layer: 'counter',
+        });
+      }
+    }
     return {
       ...raw,
-      charts: {
-        normal: normalChart,
-        hard: hardChart,
+      isHybridStudio: false,
+      counterEvents,
+      levels: upgradedLevels,
+      chartProfile: {
+        tier: raw.bpm >= 145 ? 'hard' : 'normal',
+        baseDensity: raw.bpm >= 145 ? 1.05 : 0.95,
       },
     };
   });
+
+  const allRaw = [...newStudioSongs, ...classicSongs];
+
+  return allRaw.map((raw) => ({
+    ...raw,
+    charts: buildAllFourDifficultyCharts(raw),
+  }));
 }

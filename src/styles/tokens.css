@@ -3,19 +3,36 @@
   --accent: #f472b6;
   --accent-soft: rgba(244, 114, 182, 0.24);
   --accent-warm: #fbbf24;
-  --glass-bg: rgba(26, 24, 48, 0.56);
-  --glass-bg-strong: rgba(18, 18, 38, 0.84);
-  --glass-border: rgba(255, 255, 255, 0.24);
+  --glass-bg: rgba(20, 22, 42, 0.58);
+  --glass-bg-strong: rgba(14, 16, 34, 0.86);
+  --glass-border: rgba(255, 255, 255, 0.22);
   --glass-border-hi: rgba(255, 255, 255, 0.42);
-  --hud-glass-bg: linear-gradient(145deg, rgba(46, 44, 78, 0.52), rgba(24, 24, 48, 0.42));
-  --hud-glass-border: rgba(255, 245, 255, 0.32);
-  --hud-glass-glow: 0 8px 28px rgba(12, 10, 32, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 0 1px rgba(255, 224, 242, 0.08);
+
+  /* Obsidian Aurora Glass — Slim, Dynamic, Premium Gameplay HUD Material */
+  --hud-glass-bg: linear-gradient(
+    145deg,
+    rgba(22, 24, 46, 0.64) 0%,
+    rgba(11, 13, 28, 0.52) 100%
+  );
+  --hud-glass-border: rgba(255, 255, 255, 0.2);
+  --hud-glass-glow:
+    0 6px 20px rgba(6, 8, 22, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  --hud-beat: 0;
+
   --surface-elevated: rgba(255, 255, 255, 0.09);
   --surface-hover: rgba(255, 255, 255, 0.16);
 
   --text-primary: #f8fafc;
   --text-muted: #e2d9eb;
   --text-subtle: #a8a4c0;
+
+  /* 4-Tier Difficulty Semantics */
+  --diff-easy: #34d399;
+  --diff-normal: #38bdf8;
+  --diff-hard: #fb923c;
+  --diff-expert: #e879f9;
 
   /* Judgment feedback semantics */
   --judge-perfect: #fde047;

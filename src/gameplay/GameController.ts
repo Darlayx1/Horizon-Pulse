@@ -10,7 +10,8 @@ export interface GameplayCallbacks {
     stats: ReturnType<JudgmentEngine['getStats']>,
     songTimeMs: number,
     durationMs: number,
-    spectrumBars: Float32Array
+    spectrumBars: Float32Array,
+    beatEnergy: number
   ) => void;
   onJudgment: (ev: JudgmentEvent) => void;
   onFinished: (result: GameplayResult) => void;
@@ -99,7 +100,7 @@ export class GameController {
     this.audio.play(leadInStart, 1.0);
 
     this.scene.setFrameHooks(
-      (dt) => this.onFrame(dt),
+      (dt, beatEnergy) => this.onFrame(dt, beatEnergy),
       () => this.audio.getBeatEnergy()
     );
   }
@@ -146,7 +147,7 @@ export class GameController {
     return this.audio.getCurrentTimeMs() - totalOffset;
   }
 
-  private onFrame(dt: number): void {
+  private onFrame(dt: number, beatEnergy: number): void {
     if (!this.running || this.paused || this.finished || !this.judgment || !this.chart) return;
     const songTimeMs = this.getEffectiveSongTimeMs();
 
@@ -168,7 +169,7 @@ export class GameController {
 
     const stats = this.judgment.getStats();
     const durationMs = Math.max(this.chart.durationMs, this.audio.getDurationMs());
-    this.cb.onHudUpdate(stats, songTimeMs, durationMs, this.spectrumBars);
+    this.cb.onHudUpdate(stats, songTimeMs, durationMs, this.spectrumBars, beatEnergy);
 
     if (this.judgment.isFinished(songTimeMs, durationMs)) {
       this.finished = true;

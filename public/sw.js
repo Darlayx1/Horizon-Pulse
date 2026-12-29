@@ -1,4 +1,4 @@
-const CACHE_NAME = 'horizon-pulse-v1';
+const CACHE_NAME = 'horizon-pulse-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

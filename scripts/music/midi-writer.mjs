@@ -1,7 +1,7 @@
 /**
- * Minimal zero-dependency Standard MIDI File (Format 1) encoder.
- * Supports multi-track arrangements, tempo, program changes, CC (volume, pan, reverb, chorus),
- * pitch bend, and precise 480 PPQ note timing.
+ * Expressive zero-dependency Standard MIDI File (Format 1) encoder.
+ * Supports multi-track arrangements, tempo, program changes, CC (volume, pan, expression,
+ * sustain pedal CC64, modulation, reverb, chorus), pitch bend, and 480 PPQ note timing.
  */
 
 export const PPQ = 480;
@@ -64,14 +64,43 @@ export class MidiTrackBuilder {
   }
 
   setCC(cc, value, beat = 0) {
-    this._push(beat * PPQ, 2, [0xb0 | this.channel, cc & 0x7f, Math.max(0, Math.min(127, Math.round(value)))]);
+    this._push(beat * PPQ, 2, [
+      0xb0 | this.channel,
+      cc & 0x7f,
+      Math.max(0, Math.min(127, Math.round(value))),
+    ]);
+  }
+
+  /** Piano/Keys sustain pedal (CC64) for natural harmonic resonance */
+  setSustain(on, beat = 0) {
+    this.setCC(64, on ? 127 : 0, beat);
+  }
+
+  /** Smooth CC11 Expression ramp for human phrasing & orchestral swells */
+  addExpressionArc(startBeat, durBeats, fromVal, toVal, steps = 8) {
+    const n = Math.max(2, steps);
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const val = fromVal + (toVal - fromVal) * eased;
+      this.setCC(11, val, startBeat + durBeats * t);
+    }
+  }
+
+  /** Pitch bend in semitones (assumes standard ±2 semitone bend range) */
+  setPitchBend(semitones, beat = 0) {
+    const norm = Math.max(-1, Math.min(1, semitones / 2));
+    const val = Math.max(0, Math.min(16383, Math.round(8192 + norm * 8191)));
+    const lsb = val & 0x7f;
+    const msb = (val >>> 7) & 0x7f;
+    this._push(beat * PPQ, 2, [0xe0 | this.channel, lsb, msb]);
   }
 
   addNote(pitch, startBeat, durBeats, velocity = 90) {
     const p = Math.max(0, Math.min(127, Math.round(pitch)));
     const v = Math.max(1, Math.min(127, Math.round(velocity)));
     const t0 = Math.round(startBeat * PPQ);
-    const t1 = Math.max(t0 + 12, Math.round((startBeat + durBeats) * PPQ));
+    const t1 = Math.max(t0 + 14, Math.round((startBeat + durBeats) * PPQ));
     this._push(t0, 4, [0x90 | this.channel, p, v]);
     this._push(t1, 3, [0x80 | this.channel, p, 0]);
   }

@@ -6,7 +6,8 @@ import type { JudgmentGrade } from '../types/gameplay';
 export const LANE_COUNT = 4;
 export const LANE_WIDTH = 1.68;
 export const HIGHWAY_WIDTH = LANE_COUNT * LANE_WIDTH; // 6.72
-export const HIGHWAY_LENGTH = 132;
+export const HIGHWAY_LENGTH = 144;
+export const HIGHWAY_BEHIND_Z = 14;
 export const PERFECT_LINE_Z = 0;
 
 export function laneToX(lane: number): number {
@@ -131,7 +132,7 @@ export class HighwayTrack {
     });
     const deck = new THREE.Mesh(deckGeo, this.deckMat);
     deck.rotation.x = -Math.PI / 2;
-    deck.position.set(0, 0.01, -HIGHWAY_LENGTH * 0.5 + 6);
+    deck.position.set(0, 0.01, -HIGHWAY_LENGTH * 0.5 + HIGHWAY_BEHIND_Z);
     this.group.add(deck);
 
     // 2. Crisp Thin Lane Divider Strips
@@ -146,7 +147,7 @@ export class HighwayTrack {
       const x = -HIGHWAY_WIDTH * 0.5 + i * LANE_WIDTH;
       const div = new THREE.Mesh(divGeo, divMat);
       div.rotation.x = -Math.PI / 2;
-      div.position.set(x, 0.024, -HIGHWAY_LENGTH * 0.5 + 6);
+      div.position.set(x, 0.024, -HIGHWAY_LENGTH * 0.5 + HIGHWAY_BEHIND_Z);
       this.group.add(div);
     }
 
@@ -171,12 +172,12 @@ export class HighwayTrack {
     for (const side of [-1, 1]) {
       const edgeX = side * (HIGHWAY_WIDTH * 0.5 + 0.045);
       const rail = new THREE.Mesh(railCoreGeo, railCoreMat);
-      rail.position.set(edgeX, 0.05, -HIGHWAY_LENGTH * 0.5 + 6);
+      rail.position.set(edgeX, 0.05, -HIGHWAY_LENGTH * 0.5 + HIGHWAY_BEHIND_Z);
       this.group.add(rail);
 
       const aura = new THREE.Mesh(railAuraGeo, railAuraMat);
       aura.rotation.x = -Math.PI / 2;
-      aura.position.set(edgeX, 0.026, -HIGHWAY_LENGTH * 0.5 + 6);
+      aura.position.set(edgeX, 0.026, -HIGHWAY_LENGTH * 0.5 + HIGHWAY_BEHIND_Z);
       this.group.add(aura);
     }
 

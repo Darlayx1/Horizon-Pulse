@@ -35,6 +35,7 @@ export class HorizonScene {
   private currentBiomeId: BiomeId = 'sakura-breeze';
   private onFrameCallback: ((dt: number, beatEnergy: number) => void) | null = null;
   private getBeatEnergyFn: (() => number) | null = null;
+  private onViewportChangeCallback: (() => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, quality: GraphicsQuality = 'balanced') {
     this.renderer = new THREE.WebGLRenderer({
@@ -51,15 +52,16 @@ export class HorizonScene {
     this.fog = new THREE.FogExp2('#eab6a8', 0.0049);
     this.scene.fog = this.fog;
 
-    // Landscape-first 3D perspective camera looking down the 4-lane highway toward Mt. Fuji
+    // Landscape-first 3D perspective camera pulled back, lower, and looking further ahead
+    // so the Perfect Line sits comfortably above the bottom screen edge with expansive horizon view
     this.camera = new THREE.PerspectiveCamera(
-      50,
+      49,
       window.innerWidth / Math.max(1, window.innerHeight),
       0.2,
       300
     );
-    this.camera.position.set(0, 6.15, 8.2);
-    this.camera.lookAt(0, 1.45, -19);
+    this.camera.position.set(0, 5.05, 12.1);
+    this.camera.lookAt(0, 1.75, -26.0);
 
     // Rich 4-point Golden Hour lighting rig (ambient + hemisphere + key sun + horizon specular rim)
     this.ambientLight = new THREE.AmbientLight('#ffd9cc', 0.62);
@@ -182,11 +184,16 @@ export class HorizonScene {
     this.highway.emitSustainSpark(laneFloat, noteKind);
   }
 
+  setOnViewportChange(cb: (() => void) | null): void {
+    this.onViewportChangeCallback = cb;
+  }
+
   /**
    * Projects the 4-lane highway edges at the Perfect Line (z = 0) to normalized screen X [0..1],
    * enabling razor-sharp touchscreen lane mapping across any phone/tablet aspect ratio!
    */
   getHighwayScreenBounds(): { leftNorm: number; rightNorm: number; laneCentersNorm: number[] } {
+    this.camera.updateMatrixWorld();
     const projectX = (worldX: number): number => {
       const v = new THREE.Vector3(worldX, 0.05, PERFECT_LINE_Z);
       v.project(this.camera);
@@ -197,6 +204,19 @@ export class HorizonScene {
       rightNorm: projectX(HIGHWAY_WIDTH * 0.5),
       laneCentersNorm: [0, 1, 2, 3].map((l) => projectX(laneToX(l))),
     };
+  }
+
+  /**
+   * Computes the exact horizontal midpoint [0..1] between the right edge of the note highway
+   * at mid-screen depth (around where the Combo label floats) and the right edge of the screen.
+   */
+  getComboCenterNormX(referenceZ = -11): number {
+    this.camera.updateMatrixWorld();
+    const edge = new THREE.Vector3(HIGHWAY_WIDTH * 0.5 + 0.12, 0.08, referenceZ);
+    edge.project(this.camera);
+    const rightEdgeNorm = (edge.x + 1) * 0.5;
+    const mid = (rightEdgeNorm + 1.0) * 0.5;
+    return Math.max(0.71, Math.min(0.87, mid));
   }
 
   start(): void {
@@ -220,14 +240,16 @@ export class HorizonScene {
       }
 
       // Subtle organic camera life in menu vs rock-steady precision in gameplay
+      // Pulled back (+Z), slightly lower (-Y), and flatter forward pitch so the Perfect Line
+      // sits cleanly above the bottom edge with a sweeping view of the road & horizon.
       if (this.mode === 'menu') {
-        this.camera.position.x = Math.sin(this.elapsed * 0.32) * 0.68;
-        this.camera.position.y = 6.35 + Math.sin(this.elapsed * 0.48) * 0.14;
-        this.camera.lookAt(0, 1.35, -19.5);
+        this.camera.position.x = Math.sin(this.elapsed * 0.32) * 0.62;
+        this.camera.position.y = 5.25 + Math.sin(this.elapsed * 0.48) * 0.12;
+        this.camera.lookAt(0, 1.85, -26.5);
       } else {
         this.camera.position.x = 0;
-        this.camera.position.y = 6.25 + beatEnergy * 0.05;
-        this.camera.lookAt(0, 1.15, -18.5);
+        this.camera.position.y = 5.05 + beatEnergy * 0.04;
+        this.camera.lookAt(0, 1.75, -26.0);
       }
 
       const activeSpeed = this.mode === 'menu' ? 10.5 : this.worldSpeed;
@@ -263,21 +285,31 @@ export class HorizonScene {
     this.camera.aspect = w / h;
     this.updateCameraForViewport();
     this.postFX.setSize(w, h);
+    this.onViewportChangeCallback?.();
   };
 
   private updateCameraForViewport(): void {
     const aspect = this.camera.aspect;
     if (aspect > 1.95) {
-      this.camera.fov = 48;
-      this.camera.position.z = 9.5;
+      this.camera.fov = 47;
+      this.camera.position.z = 12.0;
     } else if (aspect < 1.45) {
-      this.camera.fov = 57;
-      this.camera.position.z = 10.2;
+      this.camera.fov = 55;
+      this.camera.position.z = 12.8;
     } else {
-      this.camera.fov = 52;
-      this.camera.position.z = 9.75;
+      this.camera.fov = 50;
+      this.camera.position.z = 12.2;
+    }
+    if (this.mode === 'gameplay') {
+      this.camera.position.x = 0;
+      this.camera.position.y = 5.05;
+      this.camera.lookAt(0, 1.75, -26.0);
+    } else {
+      this.camera.position.y = 5.25;
+      this.camera.lookAt(0, 1.85, -26.5);
     }
     this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
   }
 
   private syncCssBiomeTokens(biome: BiomeConfig): void {

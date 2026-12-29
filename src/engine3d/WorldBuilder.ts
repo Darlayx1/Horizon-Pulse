@@ -588,7 +588,7 @@ export class WorldBuilder {
     const totalLen = SEGMENT_LENGTH * SEGMENT_COUNT;
     for (const seg of this.segments) {
       seg.position.z += move;
-      if (seg.position.z > 24) {
+      if (seg.position.z > 29) {
         seg.position.z -= totalLen;
       }
     }

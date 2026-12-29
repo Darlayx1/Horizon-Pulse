@@ -20,6 +20,7 @@ import type {
   BiomeId,
   ChartData,
   CustomSongRecord,
+  DifficultySelection,
   ScoreRecord,
   SongListItem,
 } from './types/chart';
@@ -41,8 +42,8 @@ class HorizonPulseApp {
 
   private songs: SongListItem[] = [];
   private scores: Record<string, ScoreRecord> = {};
-  private selectedSongId = 'sakura-drift';
-  private selectedDiff: 'normal' | 'hard' | 'custom' = 'hard';
+  private selectedSongId = 'komorebi-promenade';
+  private selectedDiff: DifficultySelection = 'normal';
 
   private gameController: GameController | null = null;
   private activeHud: GameplayHUD | null = null;
@@ -133,6 +134,7 @@ class HorizonPulseApp {
       window.clearTimeout(this.previewTimer);
       this.previewTimer = 0;
     }
+    this.scene.setOnViewportChange(null);
     this.gameController?.stop();
     this.gameController = null;
     this.activeHud = null;
@@ -302,8 +304,8 @@ class HorizonPulseApp {
       this.audio,
       this.settings,
       {
-        onHudUpdate: (stats, songTimeMs, durationMs, spectrumBars) => {
-          this.activeHud?.updateStats(stats, songTimeMs, durationMs, spectrumBars);
+        onHudUpdate: (stats, songTimeMs, durationMs, spectrumBars, beatEnergy) => {
+          this.activeHud?.updateStats(stats, songTimeMs, durationMs, spectrumBars, beatEnergy);
         },
         onJudgment: (ev) => {
           this.activeHud?.showJudgment(ev);
@@ -318,6 +320,12 @@ class HorizonPulseApp {
     );
 
     this.gameController.start(chart, this.activeHud.getTouchSurface(), startFromMs);
+
+    const syncComboAnchor = () => {
+      this.activeHud?.setComboAnchorX(this.scene.getComboCenterNormX(-11));
+    };
+    syncComboAnchor();
+    this.scene.setOnViewportChange(syncComboAnchor);
   }
 
   private async handleGameplayFinished(result: GameplayResult): Promise<void> {

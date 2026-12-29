@@ -48,11 +48,23 @@ export interface ChartData {
   notes: ChartNote[];
 }
 
+export type BuiltinDifficultyKey = 'easy' | 'normal' | 'hard' | 'expert';
+export type DifficultySelection = BuiltinDifficultyKey | 'custom';
+
+export const BUILTIN_DIFFICULTIES: readonly BuiltinDifficultyKey[] = [
+  'easy',
+  'normal',
+  'hard',
+  'expert',
+] as const;
+
 export interface BuiltinSongBundle {
   id: string;
   title: string;
   artist: string;
   genre: string;
+  /** Optional difficulty tier highlight badge (e.g. 'EASY', 'HARD', 'EXTREME') */
+  tierTag?: 'EASY' | 'HARD' | 'EXTREME';
   bpm: number;
   offsetMs: number;
   durationMs: number;
@@ -61,8 +73,10 @@ export interface BuiltinSongBundle {
   audioUrl: string;
   previewStartMs: number;
   charts: {
+    easy: ChartData;
     normal: ChartData;
     hard: ChartData;
+    expert: ChartData;
   };
 }
 
@@ -88,6 +102,7 @@ export interface SongListItem {
   title: string;
   artist: string;
   genre: string;
+  tierTag?: 'EASY' | 'HARD' | 'EXTREME';
   bpm: number;
   durationMs: number;
   biome: BiomeId;
@@ -95,8 +110,10 @@ export interface SongListItem {
   isCustom: boolean;
   previewStartMs: number;
   charts: {
+    easy?: ChartData;
     normal?: ChartData;
     hard?: ChartData;
+    expert?: ChartData;
     custom?: ChartData;
   };
   audioUrl?: string;
@@ -173,7 +190,8 @@ export function resolveNoteVisualKind(
 ): NoteVisualKind {
   if (note.type === 'hold') return 'hold';
   if (note.type === 'slide') return 'slide';
-  if (note.special) return 'special';
+  if (note.special === true) return 'special';
+  if (note.special === false) return 'tap';
   if ((note.lane === 0 || note.lane === 3) && (isSimultaneous || ordinalIndex % 4 === 0)) {
     return 'special';
   }
