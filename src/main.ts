@@ -423,6 +423,18 @@ class HorizonPulseApp {
           void this.refreshLibrary().then(() => this.showSongSelect(false));
         },
         onToast: (msg) => this.toast(msg),
+        getAudioBlob: async () => {
+          if (song.customRecord?.audioBlob) return song.customRecord.audioBlob;
+          if (song.audioUrl) {
+            try {
+              const res = await fetch(song.audioUrl);
+              if (res.ok) return await res.blob();
+            } catch {
+              return null;
+            }
+          }
+          return null;
+        },
       },
       initialPlayheadMs
     );

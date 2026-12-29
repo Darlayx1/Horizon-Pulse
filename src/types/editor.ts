@@ -4,9 +4,13 @@ export type EditorTool = 'tap' | 'hold' | 'slide' | 'select' | 'erase';
 
 export type SnapDivision = 1 | 2 | 3 | 4 | 6 | 8 | 12 | 16 | 0; // 0 = free
 
-export type EditorTab = 'timing' | 'ai' | 'actions' | 'info';
+export type EditorTab = 'timing' | 'actions' | 'info';
+
+export type AiEngineMode = 'gemini' | 'local';
 
 export type AiDifficulty = 'easy' | 'normal' | 'hard' | 'expert' | 'master';
+
+export type OptionalAiDifficulty = 'auto' | AiDifficulty;
 
 export type AiChoreographyStyle = 'balanced' | 'melodic' | 'technical' | 'dynamic';
 
@@ -97,6 +101,22 @@ export interface AiChartConfig {
   seed: number;
 }
 
+export interface GeminiChartConfig {
+  /** 'auto' lets Gemini decide the best difficulty/level naturally for the song */
+  difficulty: OptionalAiDifficulty;
+  /** Optional creative direction written by the user */
+  customInstructions: string;
+  scope: AiFillScope;
+  autoSyncTiming: boolean;
+  applyMetadata: boolean;
+}
+
+export interface AiTokenUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  thoughtTokens?: number;
+}
+
 export interface AiChartStats {
   totalNotes: number;
   totalJudgments: number;
@@ -119,4 +139,8 @@ export interface AiChartGenerationResult {
   suggestedOffsetMs: number;
   sections: SongSectionSegment[];
   stats: AiChartStats;
+  engine?: AiEngineMode;
+  modelId?: string;
+  artisticConcept?: string;
+  tokenUsage?: AiTokenUsage;
 }

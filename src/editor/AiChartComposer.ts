@@ -180,6 +180,27 @@ export function createAiConfigForDifficulty(
 
 export const DEFAULT_AI_CHART_CONFIG: AiChartConfig = createAiConfigForDifficulty('normal');
 
+/**
+ * Infers a natural difficulty tier from song BPM and spectral energy when the user
+ * chooses to leave difficulty on "Auto / Abaikan".
+ */
+export function inferAutoDifficultyFromFeatures(features: DeepAudioFeatures): AiDifficulty {
+  const bpm = features.estimatedBpm || 120;
+  let meanEnergy = 0;
+  if (features.energyCurve.length > 0) {
+    let sum = 0;
+    for (let i = 0; i < features.energyCurve.length; i++) sum += features.energyCurve[i];
+    meanEnergy = sum / features.energyCurve.length;
+  }
+  const onsetRate = features.onsets.length / Math.max(1, features.durationMs / 1000);
+  const intensityScore = bpm * 0.45 + meanEnergy * 55 + onsetRate * 8;
+  if (intensityScore >= 142) return 'master';
+  if (intensityScore >= 122) return 'expert';
+  if (intensityScore >= 102) return 'hard';
+  if (intensityScore >= 82) return 'normal';
+  return 'easy';
+}
+
 function mulberry32(seed: number): () => number {
   let a = (seed >>> 0) + 0x6d2b79f5;
   return () => {
