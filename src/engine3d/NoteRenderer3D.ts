@@ -92,7 +92,7 @@ export class NoteRenderer3D {
 
   private unitsPerMs = 0.045;
   private visibleAheadZ = -118;
-  private cullBehindZ = 4.2;
+  private cullBehindZ = 2.2;
 
   constructor() {
     const noteW = LANE_WIDTH - 0.24; // 1.44
@@ -114,46 +114,46 @@ export class NoteRenderer3D {
 
     // 1. Tap Note — Bright Beveled Gold with HDR glow
     this.goldTapMat = new THREE.MeshStandardMaterial({
-      color: '#ffd447',
-      emissive: new THREE.Color('#ff9d14'),
-      emissiveIntensity: 1.28,
-      roughness: 0.16,
-      metalness: 0.32,
+      color: '#ffd854',
+      emissive: new THREE.Color('#ffa219'),
+      emissiveIntensity: 1.42,
+      roughness: 0.14,
+      metalness: 0.34,
     });
     this.goldTopMat = new THREE.MeshBasicMaterial({
-      color: '#fff8db',
+      color: '#fffbeb',
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
     });
     this.goldUnderGlowMat = new THREE.MeshBasicMaterial({
       map: softGlowTex,
-      color: '#ffbe3d',
+      color: '#ffc645',
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.52,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
 
     // 2. Flick / Special Note — Electric Cyan + Crisp Upward Directional Chevron Icon
     this.specialCyanMat = new THREE.MeshStandardMaterial({
-      color: '#4de8ff',
+      color: '#52eeff',
       emissive: new THREE.Color('#0ea5e9'),
-      emissiveIntensity: 1.48,
-      roughness: 0.15,
+      emissiveIntensity: 1.64,
+      roughness: 0.14,
       metalness: 0.28,
     });
     this.specialArrowTopMat = new THREE.MeshBasicMaterial({
       map: arrowIconTex,
       color: '#ffffff',
       transparent: true,
-      opacity: 0.98,
+      opacity: 0.99,
       depthWrite: false,
     });
     this.specialArrowTrailMat = new THREE.MeshBasicMaterial({
       map: arrowTrailTex,
       color: '#38e8ff',
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.86,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -161,7 +161,7 @@ export class NoteRenderer3D {
       map: softGlowTex,
       color: '#38e8ff',
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.58,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -458,8 +458,8 @@ export class NoteRenderer3D {
         }
         vis.group.visible = true;
         vis.group.position.z = z;
-        if (z > 1.0) {
-          const s = Math.max(0.05, 1 - (z - 1.0) / (this.cullBehindZ - 1.0));
+        if (z > 0.65) {
+          const s = Math.max(0.04, 1 - (z - 0.65) / (this.cullBehindZ - 0.65));
           vis.group.scale.set(s, s, s);
         } else {
           vis.group.scale.set(1, 1, 1);
@@ -551,6 +551,8 @@ export class NoteRenderer3D {
         if (status === 'active' && st?.currentGuideLane !== undefined) {
           vis.guideOrb.visible = true;
           vis.guideOrb.position.set(laneToX(st.currentGuideLane), 0.34, PERFECT_LINE_Z - headZ);
+          const orbPulse = 1.0 + Math.sin(songTimeMs * 0.024) * 0.16;
+          vis.guideOrb.scale.setScalar(orbPulse);
         } else {
           vis.guideOrb.visible = false;
         }

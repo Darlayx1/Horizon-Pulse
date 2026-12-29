@@ -50,8 +50,8 @@ export function renderResultsView(
               <span>Progres Game (Max Combo ${result.maxCombo} / ${result.totalJudgments})</span>
               <span class="mono" style="color:#fde047">${result.gameProgressPct.toFixed(1)}%</span>
             </div>
-            <div class="hud-progress-track" style="height:10px">
-              <div class="hud-progress-fill" style="width:${result.gameProgressPct.toFixed(1)}%"></div>
+            <div class="results-progress-track">
+              <div class="results-progress-fill" style="width:${result.gameProgressPct.toFixed(1)}%"></div>
             </div>
           </div>
 
@@ -65,7 +65,7 @@ export function renderResultsView(
               <div class="val">${result.counts.GREAT}</div>
             </div>
             <div class="res-stat-box">
-              <div class="lbl" style="color:var(--judge-bad)">GOOD</div>
+              <div class="lbl" style="color:var(--judge-bad)">BAD</div>
               <div class="val">${result.counts.BAD}</div>
             </div>
             <div class="res-stat-box">

@@ -21,6 +21,7 @@ export class PostProcessingPipeline {
   private renderTarget: THREE.WebGLRenderTarget | null = null;
 
   private quality: GraphicsQuality = 'balanced';
+  private baseBloomStrength = 0.36;
   private enabled = true;
   private width = 1;
   private height = 1;
@@ -65,8 +66,15 @@ export class PostProcessingPipeline {
   }
 
   setBloomStrength(strength: number): void {
+    this.baseBloomStrength = strength;
     if (this.bloomPass) {
       this.bloomPass.strength = strength;
+    }
+  }
+
+  setDynamicBoost(boost: number): void {
+    if (this.bloomPass) {
+      this.bloomPass.strength = this.baseBloomStrength + Math.max(0, Math.min(0.16, boost));
     }
   }
 
@@ -123,14 +131,15 @@ export class PostProcessingPipeline {
       composer.addPass(renderPass);
 
       const bloomScale = this.quality === 'high' ? 0.72 : 0.48;
+      this.baseBloomStrength = this.quality === 'high' ? 0.48 : 0.39;
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(
           Math.max(1, Math.floor(this.width * bloomScale)),
           Math.max(1, Math.floor(this.height * bloomScale))
         ),
-        this.quality === 'high' ? 0.44 : 0.36, // gentle, balanced strength
-        0.52, // soft atmospheric halo radius
-        1.04 // selective HDR threshold: only emissive objects glow
+        this.baseBloomStrength, // tuned luminous bloom strength
+        0.54, // soft atmospheric halo radius
+        1.02 // selective HDR threshold: only emissive objects glow
       );
       composer.addPass(bloomPass);
 

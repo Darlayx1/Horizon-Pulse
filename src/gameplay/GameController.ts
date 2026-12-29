@@ -67,6 +67,7 @@ export class GameController {
 
     this.scene.applyBiome(chart.biome);
     this.scene.setMode('gameplay');
+    this.scene.setComboTier(0);
     this.scene.setWorldSpeed(13 + (chart.bpm - 100) * 0.14);
     this.scene.highway.setGlowIntensity(this.settings.laneGlowIntensity);
     this.scene.loadChartNotes(chart.notes, this.settings.noteSpeed);
@@ -182,10 +183,14 @@ export class GameController {
   }
 
   private handleJudgmentFeedback(ev: JudgmentEvent): void {
-    // 1. Color-matched 3D hit burst effect & sparks
+    // 1. Color-matched 3D 5-layer hit burst effect & particles
     this.scene.triggerHitBurst(ev.lane, ev.grade, ev.noteVisualKind);
 
-    // 2. Crisp procedural hitsound
+    // 2. Sync combo fever intensity into 3D rails, speed-streaks & dynamic bloom
+    const comboTier = ev.combo >= 100 ? 3 : ev.combo >= 50 ? 2 : ev.combo >= 25 ? 1 : 0;
+    this.scene.setComboTier(comboTier);
+
+    // 3. Crisp grade-differentiated procedural hitsound (PERFECT / GREAT / BAD)
     const soundKind =
       ev.phase === 'hold-release'
         ? 'release'
@@ -193,20 +198,23 @@ export class GameController {
         ? 'slide'
         : ev.noteType === 'hold'
         ? 'hold'
+        : ev.noteVisualKind === 'special'
+        ? 'special'
         : 'tap';
     this.audio.getHitsound().playHit(ev.grade, soundKind);
 
-    // 3. Subtle mobile tactile haptic pulse (if supported & enabled)
+    // 4. Subtle mobile tactile haptic pulse (if supported & enabled)
     if (this.settings.hapticsEnabled && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       try {
         if (ev.grade === 'PERFECT') navigator.vibrate(8);
         else if (ev.grade === 'GREAT') navigator.vibrate(5);
+        else if (ev.grade === 'BAD') navigator.vibrate([12, 20, 12]);
       } catch {
         // Ignore on unsupported browsers
       }
     }
 
-    // 4. HUD feedback
+    // 5. HUD feedback
     this.cb.onJudgment(ev);
   }
 }

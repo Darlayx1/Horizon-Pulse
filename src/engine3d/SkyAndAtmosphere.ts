@@ -152,6 +152,16 @@ export class SkyAndAtmosphere {
   private pPhase: Float32Array;
   private dummy = new THREE.Object3D();
 
+  // Zero-GC InstancedMesh peripheral speed-streaks (outside highway corridors, intensified during combo fever)
+  private streakCount = 64;
+  private streakMesh: THREE.InstancedMesh;
+  private streakMat: THREE.MeshBasicMaterial;
+  private stx = new Float32Array(64);
+  private sty = new Float32Array(64);
+  private stz = new Float32Array(64);
+  private stSpeed = new Float32Array(64);
+  private stLen = new Float32Array(64);
+
   private currentBiome: BiomeConfig | null = null;
 
   constructor(particleCount = 165) {
@@ -326,6 +336,23 @@ export class SkyAndAtmosphere {
       this.resetPetal(i, true);
     }
     this.group.add(this.petalMesh);
+
+    // 7. Peripheral Combo-Fever Speed-Streaks (strictly outside central note highway)
+    const streakGeo = new THREE.BoxGeometry(0.036, 0.036, 1.0);
+    this.streakMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: true,
+    });
+    this.streakMesh = new THREE.InstancedMesh(streakGeo, this.streakMat, this.streakCount);
+    this.streakMesh.frustumCulled = false;
+    for (let i = 0; i < this.streakCount; i++) {
+      this.resetStreak(i, true);
+    }
+    this.group.add(this.streakMesh);
   }
 
   applyBiome(biome: BiomeConfig): void {
@@ -390,9 +417,25 @@ export class SkyAndAtmosphere {
     if (this.petalMesh.instanceColor) {
       this.petalMesh.instanceColor.needsUpdate = true;
     }
+
+    // Harmonize peripheral speed-streaks with biome accents + electric cyan/gold highlights
+    const streakPalette = [biome.uiAccent, biome.uiAccentWarm, '#38e8ff', '#fff7d6'];
+    for (let i = 0; i < this.streakCount; i++) {
+      col.set(streakPalette[i % streakPalette.length]).multiplyScalar(1.45);
+      this.streakMesh.setColorAt(i, col);
+    }
+    if (this.streakMesh.instanceColor) {
+      this.streakMesh.instanceColor.needsUpdate = true;
+    }
   }
 
-  update(dt: number, elapsed: number, beatEnergy: number, worldSpeed: number): void {
+  update(
+    dt: number,
+    elapsed: number,
+    beatEnergy: number,
+    worldSpeed: number,
+    comboFever = 0
+  ): void {
     this.skyMat.uniforms.uTime.value = elapsed;
     this.skyMat.uniforms.uPulse.value = THREE.MathUtils.lerp(
       this.skyMat.uniforms.uPulse.value,
@@ -431,7 +474,7 @@ export class SkyAndAtmosphere {
       this.ry[i] += this.vry[i] * dt;
       this.rz[i] += this.vrz[i] * dt;
 
-      if (this.pz[i] > 9.5 || this.py[i] < 0.35 || Math.abs(this.px[i]) > 28) {
+      if (this.pz[i] > 1.8 || this.py[i] < 0.35 || Math.abs(this.px[i]) > 28) {
         this.resetPetal(i, false);
       }
 
@@ -443,6 +486,40 @@ export class SkyAndAtmosphere {
       this.petalMesh.setMatrixAt(i, this.dummy.matrix);
     }
     this.petalMesh.instanceMatrix.needsUpdate = true;
+
+    // Update peripheral combo-fever speed-streaks (subtle at low combo, electric during high combo fever)
+    const targetOpacity = Math.min(0.78, 0.1 + comboFever * 0.48 + beatEnergy * 0.22);
+    this.streakMat.opacity = THREE.MathUtils.lerp(
+      this.streakMat.opacity,
+      targetOpacity,
+      Math.min(1, dt * 8)
+    );
+    if (this.streakMat.opacity > 0.015) {
+      const flowMul = (1.1 + worldSpeed * 0.09) * (1.0 + comboFever * 0.75 + beatEnergy * 0.3);
+      for (let i = 0; i < this.streakCount; i++) {
+        this.stz[i] += this.stSpeed[i] * flowMul * dt;
+        if (this.stz[i] > 1.8) {
+          this.resetStreak(i, false);
+        }
+        const zLen = this.stLen[i] * (0.9 + comboFever * 0.9 + beatEnergy * 0.4);
+        this.dummy.position.set(this.stx[i], this.sty[i], this.stz[i]);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(1, 1, zLen);
+        this.dummy.updateMatrix();
+        this.streakMesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.streakMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private resetStreak(i: number, initialSpread: boolean): void {
+    const side = i % 2 === 0 ? -1 : 1;
+    // Keep strictly outside the central 4-lane highway (|x| >= 5.2) and ahead of camera
+    this.stx[i] = side * (5.2 + Math.random() * 11.5);
+    this.sty[i] = 0.65 + Math.random() * 6.8;
+    this.stz[i] = initialSpread ? -1.5 - Math.random() * 92 : -78 - Math.random() * 34;
+    this.stSpeed[i] = 16 + Math.random() * 18;
+    this.stLen[i] = 1.6 + Math.random() * 2.8;
   }
 
   private resetPetal(i: number, initialSpread: boolean): void {
@@ -455,11 +532,11 @@ export class SkyAndAtmosphere {
 
     if (band < 0.38) {
       // Left corridor
-      x = -3.8 - Math.random() * 14.5;
+      x = -4.2 - Math.random() * 14.5;
       y = 1.6 + Math.random() * 9.5;
     } else if (band < 0.76) {
       // Right corridor
-      x = 3.8 + Math.random() * 14.5;
+      x = 4.2 + Math.random() * 14.5;
       y = 1.6 + Math.random() * 9.5;
     } else {
       // High gentle diagonal cross-screen breeze (stays above notes near horizon)
@@ -467,7 +544,7 @@ export class SkyAndAtmosphere {
       y = 4.6 + Math.random() * 7.2;
     }
 
-    z = initialSpread ? 7 - Math.random() * 88 : -70 - Math.random() * 24;
+    z = initialSpread ? -2.0 - Math.random() * 84 : -70 - Math.random() * 24;
 
     this.px[i] = x;
     this.py[i] = y;
@@ -485,8 +562,8 @@ export class SkyAndAtmosphere {
     this.vry[i] = (Math.random() - 0.5) * 2.4;
     this.vrz[i] = (Math.random() - 0.5) * 2.2;
 
-    // Natural petal size variation (graceful mid-air petals + soft near-edge petals)
-    this.pScale[i] = 1.15 + Math.random() * 1.15;
+    // Refined petal scale balanced for closer gameplay camera perspective
+    this.pScale[i] = 0.85 + Math.random() * 0.8;
     this.pPhase[i] = Math.random() * Math.PI * 2;
   }
 

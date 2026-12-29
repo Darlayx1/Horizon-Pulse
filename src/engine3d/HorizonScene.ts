@@ -10,6 +10,33 @@ import { PostProcessingPipeline } from './PostProcessing';
 
 export type SceneMode = 'menu' | 'gameplay' | 'editor';
 
+export interface SekaiCameraParams {
+  fov: number;
+  y: number;
+  z: number;
+  lookY: number;
+  lookZ: number;
+}
+
+/**
+ * Pure aspect-ratio camera calibration modeled after Project SEKAI's ergonomic perspective:
+ * - Pitch ~ -23.3° to -24.2° looking cleanly down the 4-lane highway
+ * - Judgment line rests consistently at ~77%–81% viewport height across 4:3, 16:9, and 20:9
+ * - Wide, comfortable highway width (57%–70% of viewport width) with expansive reading runway
+ */
+export function computeSekaiCameraParams(aspect: number): SekaiCameraParams {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.5 ? aspect : 16 / 9;
+  const t = Math.max(0, Math.min(1, (safeAspect - 1.333) / (2.222 - 1.333)));
+  const lerp = (a: number, b: number) => a + (b - a) * t;
+  return {
+    fov: lerp(59.0, 50.5),
+    y: lerp(4.35, 3.88),
+    z: lerp(5.05, 4.48),
+    lookY: 0.0,
+    lookZ: lerp(-5.05, -4.15),
+  };
+}
+
 export class HorizonScene {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -33,6 +60,9 @@ export class HorizonScene {
   private rafId = 0;
   private worldSpeed = 16;
   private currentBiomeId: BiomeId = 'sakura-breeze';
+  private comboFeverTarget = 0;
+  private comboFever = 0;
+  private gameplayCam: SekaiCameraParams = computeSekaiCameraParams(16 / 9);
   private onFrameCallback: ((dt: number, beatEnergy: number) => void) | null = null;
   private getBeatEnergyFn: (() => number) | null = null;
   private onViewportChangeCallback: (() => void) | null = null;
@@ -52,16 +82,15 @@ export class HorizonScene {
     this.fog = new THREE.FogExp2('#eab6a8', 0.0049);
     this.scene.fog = this.fog;
 
-    // Landscape-first 3D perspective camera pulled back, lower, and looking further ahead
-    // so the Perfect Line sits comfortably above the bottom screen edge with expansive horizon view
+    // Scenic horizon camera in menu; switches to Project SEKAI precision framing in gameplay
     this.camera = new THREE.PerspectiveCamera(
       49,
       window.innerWidth / Math.max(1, window.innerHeight),
       0.2,
       300
     );
-    this.camera.position.set(0, 5.05, 12.1);
-    this.camera.lookAt(0, 1.75, -26.0);
+    this.camera.position.set(0, 5.25, 12.1);
+    this.camera.lookAt(0, 1.85, -26.5);
 
     // Rich 4-point Golden Hour lighting rig (ambient + hemisphere + key sun + horizon specular rim)
     this.ambientLight = new THREE.AmbientLight('#ffd9cc', 0.62);
@@ -107,12 +136,18 @@ export class HorizonScene {
     this.highway.group.visible = mode !== 'editor';
     if (mode !== 'gameplay') {
       this.highway.clearPressed();
+      this.setComboTier(0);
     }
     this.updateCameraForViewport();
   }
 
   setWorldSpeed(speed: number): void {
     this.worldSpeed = speed;
+  }
+
+  setComboTier(tier: number): void {
+    const clamped = Math.max(0, Math.min(3, tier));
+    this.comboFeverTarget = clamped === 0 ? 0 : clamped === 1 ? 0.35 : clamped === 2 ? 0.7 : 1.0;
   }
 
   applyQuality(quality: GraphicsQuality): void {
@@ -207,16 +242,29 @@ export class HorizonScene {
   }
 
   /**
+   * Projects a point right above the Judgment Line (z = -0.95) to normalized screen Y [0..1]
+   * so hit judgment feedback (PERFECT / GREAT / BAD / MISS) sits low near the receptor pads
+   * and NEVER blocks incoming notes higher up the runway!
+   */
+  getJudgeAnchorNormY(referenceZ = -0.95): number {
+    this.camera.updateMatrixWorld();
+    const pt = new THREE.Vector3(0, 0.08, referenceZ);
+    pt.project(this.camera);
+    const normY = (1 - pt.y) * 0.5;
+    return Math.max(0.68, Math.min(0.745, normY));
+  }
+
+  /**
    * Computes the exact horizontal midpoint [0..1] between the right edge of the note highway
    * at mid-screen depth (around where the Combo label floats) and the right edge of the screen.
    */
-  getComboCenterNormX(referenceZ = -11): number {
+  getComboCenterNormX(referenceZ = -6.0): number {
     this.camera.updateMatrixWorld();
-    const edge = new THREE.Vector3(HIGHWAY_WIDTH * 0.5 + 0.12, 0.08, referenceZ);
+    const edge = new THREE.Vector3(HIGHWAY_WIDTH * 0.5 + 0.14, 0.08, referenceZ);
     edge.project(this.camera);
     const rightEdgeNorm = (edge.x + 1) * 0.5;
     const mid = (rightEdgeNorm + 1.0) * 0.5;
-    return Math.max(0.71, Math.min(0.87, mid));
+    return Math.max(0.78, Math.min(0.885, mid));
   }
 
   start(): void {
@@ -239,21 +287,32 @@ export class HorizonScene {
         return;
       }
 
-      // Subtle organic camera life in menu vs rock-steady precision in gameplay
-      // Pulled back (+Z), slightly lower (-Y), and flatter forward pitch so the Perfect Line
-      // sits cleanly above the bottom edge with a sweeping view of the road & horizon.
+      this.comboFever = THREE.MathUtils.lerp(
+        this.comboFever,
+        this.mode === 'gameplay' ? this.comboFeverTarget : 0,
+        Math.min(1, dt * 4.5)
+      );
+
+      // Scenic horizon camera in menu vs rock-steady Project SEKAI camera in gameplay
       if (this.mode === 'menu') {
         this.camera.position.x = Math.sin(this.elapsed * 0.32) * 0.62;
         this.camera.position.y = 5.25 + Math.sin(this.elapsed * 0.48) * 0.12;
         this.camera.lookAt(0, 1.85, -26.5);
+        this.postFX.setDynamicBoost(beatEnergy * 0.03);
       } else {
-        this.camera.position.x = 0;
-        this.camera.position.y = 5.05 + beatEnergy * 0.04;
-        this.camera.lookAt(0, 1.75, -26.0);
+        this.camera.position.set(0, this.gameplayCam.y, this.gameplayCam.z);
+        const liveFov = this.gameplayCam.fov - beatEnergy * 0.16;
+        if (Math.abs(this.camera.fov - liveFov) > 0.01) {
+          this.camera.fov = liveFov;
+          this.camera.updateProjectionMatrix();
+        }
+        this.camera.lookAt(0, this.gameplayCam.lookY, this.gameplayCam.lookZ);
+        this.postFX.setDynamicBoost(beatEnergy * 0.05 + this.comboFever * 0.07);
       }
 
       const activeSpeed = this.mode === 'menu' ? 10.5 : this.worldSpeed;
-      this.sky.update(dt, this.elapsed, beatEnergy, activeSpeed);
+      this.highway.setComboFever(this.comboFever);
+      this.sky.update(dt, this.elapsed, beatEnergy, activeSpeed, this.comboFever);
       this.world.update(dt, activeSpeed);
       this.highway.update(dt, beatEnergy, activeSpeed);
 
@@ -290,21 +349,23 @@ export class HorizonScene {
 
   private updateCameraForViewport(): void {
     const aspect = this.camera.aspect;
-    if (aspect > 1.95) {
-      this.camera.fov = 47;
-      this.camera.position.z = 12.0;
-    } else if (aspect < 1.45) {
-      this.camera.fov = 55;
-      this.camera.position.z = 12.8;
-    } else {
-      this.camera.fov = 50;
-      this.camera.position.z = 12.2;
-    }
+    this.gameplayCam = computeSekaiCameraParams(aspect);
+
     if (this.mode === 'gameplay') {
-      this.camera.position.x = 0;
-      this.camera.position.y = 5.05;
-      this.camera.lookAt(0, 1.75, -26.0);
+      this.camera.fov = this.gameplayCam.fov;
+      this.camera.position.set(0, this.gameplayCam.y, this.gameplayCam.z);
+      this.camera.lookAt(0, this.gameplayCam.lookY, this.gameplayCam.lookZ);
     } else {
+      if (aspect > 1.95) {
+        this.camera.fov = 47;
+        this.camera.position.z = 12.0;
+      } else if (aspect < 1.45) {
+        this.camera.fov = 55;
+        this.camera.position.z = 12.8;
+      } else {
+        this.camera.fov = 50;
+        this.camera.position.z = 12.2;
+      }
       this.camera.position.y = 5.25;
       this.camera.lookAt(0, 1.85, -26.5);
     }

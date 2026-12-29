@@ -321,11 +321,12 @@ class HorizonPulseApp {
 
     this.gameController.start(chart, this.activeHud.getTouchSurface(), startFromMs);
 
-    const syncComboAnchor = () => {
-      this.activeHud?.setComboAnchorX(this.scene.getComboCenterNormX(-11));
+    const syncHudAnchors = () => {
+      this.activeHud?.setComboAnchorX(this.scene.getComboCenterNormX(-6.0));
+      this.activeHud?.setJudgeAnchorY(this.scene.getJudgeAnchorNormY(-0.95));
     };
-    syncComboAnchor();
-    this.scene.setOnViewportChange(syncComboAnchor);
+    syncHudAnchors();
+    this.scene.setOnViewportChange(syncHudAnchors);
   }
 
   private async handleGameplayFinished(result: GameplayResult): Promise<void> {
