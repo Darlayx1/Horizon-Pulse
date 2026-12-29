@@ -141,12 +141,42 @@ export class EditorStateStore {
     this.emit();
   }
 
-  setOffsetMs(offsetMs: number): void {
+  setOffsetMs(offsetMs: number, shiftNotes = false): void {
     const clamped = Math.max(-5000, Math.min(10000, Math.round(offsetMs)));
     if (clamped === this.chart.offsetMs) return;
+    const delta = clamped - this.chart.offsetMs;
     this.pushUndo();
     this.chart.offsetMs = clamped;
+    if (shiftNotes && delta !== 0 && this.chart.notes.length > 0) {
+      for (const n of this.chart.notes) {
+        n.timeMs = Math.max(0, Math.min(this.chart.durationMs, Math.round(n.timeMs + delta)));
+        if (n.endTimeMs !== undefined) {
+          n.endTimeMs = Math.max(
+            n.timeMs + 100,
+            Math.min(this.chart.durationMs, Math.round(n.endTimeMs + delta))
+          );
+        }
+        if (n.points) {
+          for (const p of n.points) {
+            p.timeMs = Math.max(0, Math.min(this.chart.durationMs, Math.round(p.timeMs + delta)));
+          }
+        }
+      }
+      this.normalizeChart();
+    }
     this.emit();
+  }
+
+  /**
+   * Aligns chart duration to the actual decoded AudioBuffer duration without polluting Undo history.
+   */
+  syncDurationMs(durationMs: number): void {
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+    const rounded = Math.round(durationMs);
+    if (Math.abs(this.chart.durationMs - rounded) > 10) {
+      this.chart.durationMs = rounded;
+      this.emit();
+    }
   }
 
   setMetadata(patch: Partial<Pick<ChartData, 'title' | 'artist' | 'difficulty' | 'level' | 'biome'>>): void {

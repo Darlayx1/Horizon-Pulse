@@ -276,6 +276,7 @@ class HorizonPulseApp {
 
     try {
       await this.loadSongAudio(song);
+      await this.audio.ensureRunning();
     } catch {
       this.toast('Gagal memuat audio lagu.');
       this.showSongSelect(false);
@@ -423,6 +424,7 @@ class HorizonPulseApp {
           void this.refreshLibrary().then(() => this.showSongSelect(false));
         },
         onToast: (msg) => this.toast(msg),
+        getAudioOffsetMs: () => this.settings.audioOffsetMs,
         getAudioBlob: async () => {
           if (song.customRecord?.audioBlob) return song.customRecord.audioBlob;
           if (song.audioUrl) {

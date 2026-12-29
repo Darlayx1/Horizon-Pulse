@@ -192,7 +192,7 @@ export class TimelineCanvas {
       ctx.fillStyle = 'rgba(56, 189, 248, 0.19)';
       const step = Math.max(1, Math.floor((endBin - startBin) / 480));
       for (let b = startBin; b <= endBin; b += step) {
-        const ms = (b / binsPerSecond) * 1000;
+        const ms = ((b + 0.5) / binsPerSecond) * 1000;
         const y = this.timeToY(ms);
         const amp = peaks[b] * maxHalfW;
         if (amp > 0.6) {

@@ -62,6 +62,17 @@ export function mirrorChartData(chart: ChartData): ChartData {
   };
 }
 
+/**
+ * Filters and chronologically sorts chart notes for a given start position (`startFromMs`).
+ * Shared between `JudgmentEngine` and `NoteRenderer3D` so 3D Playtest never renders ghost notes
+ * prior to `startFromMs` and preserves identical visual kind indexing.
+ */
+export function filterChartNotesForStart(notes: readonly ChartNote[], startFromMs = 0): ChartNote[] {
+  return notes
+    .filter((n) => n.timeMs >= startFromMs - 20)
+    .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+}
+
 interface ActiveHold {
   note: ChartNote;
   pointerId: number;
@@ -123,9 +134,7 @@ export class JudgmentEngine {
   constructor(chart: ChartData, startFromMs = 0, onJudgment?: (ev: JudgmentEvent) => void) {
     this.chart = chart;
     // In Playtest mode starting mid-song, filter to notes starting at/after startFromMs
-    this.notes = chart.notes
-      .filter((n) => n.timeMs >= startFromMs - 20)
-      .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+    this.notes = filterChartNotesForStart(chart.notes, startFromMs);
     this.totalJudgments = Math.max(1, computeTotalJudgments(this.notes));
     this.maxPossibleComboSum = (this.totalJudgments * (this.totalJudgments + 1)) / 2;
     this.onJudgment = onJudgment;
@@ -140,6 +149,10 @@ export class JudgmentEngine {
       this.noteVisualKinds.set(n.id, resolveNoteVisualKind(n, simIds.has(n.id), i));
     }
     this.lastNoteEndMs = maxEnd;
+  }
+
+  getActiveNotes(): readonly ChartNote[] {
+    return this.notes;
   }
 
   getVisualStates(): Map<string, NoteVisualState> {

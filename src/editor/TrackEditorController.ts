@@ -20,6 +20,8 @@ import {
   type AiChartModalState,
 } from '../ui/AiChartModal';
 import { loadAiPrefs } from '../storage/geminiConfig';
+import { resolveEventPerfTimeMs } from '../gameplay/TouchInputController';
+import { EditorAudioScheduler } from './EditorAudioScheduler';
 import { EditorStateStore } from './EditorStateStore';
 import { TimelineCanvas } from './TimelineCanvas';
 import { LiveRecorder } from './LiveRecorder';
@@ -29,6 +31,7 @@ export interface TrackEditorHostCallbacks {
   onPlaytest: (chart: ChartData, fromMs: number) => void;
   onExit: () => void;
   onToast: (message: string) => void;
+  getAudioOffsetMs?: () => number;
   getAudioBlob?: () => Promise<Blob | null>;
 }
 
@@ -62,6 +65,7 @@ export class TrackEditorController {
   private store: EditorStateStore;
   private timeline: TimelineCanvas | null = null;
   private recorder: LiveRecorder;
+  private scheduler: EditorAudioScheduler;
   private deepFeatures: DeepAudioFeatures | null = null;
   private aiModalState: AiChartModalState;
   private closeAiModal: (() => void) | null = null;
@@ -73,14 +77,15 @@ export class TrackEditorController {
   private metronomeEnabled = true;
   private hitsoundPreview = true;
   private liveRecordMode = false;
+  private shiftNotesWithOffset = false;
 
   // Tap tempo state
   private tapTimestamps: number[] = [];
 
-  // Transport loop & cleanup refs
+  // Transport loop, pre-roll anchor & cleanup refs
   private rafId = 0;
-  private lastBeatIndex = -999;
-  private lastPreviewNoteMs = -1;
+  private playStartMs = 0;
+  private waitingPreRoll = false;
   private unsubscribeStore: (() => void) | null = null;
   private endPadListener: ((e: PointerEvent) => void) | null = null;
 
@@ -103,6 +108,15 @@ export class TrackEditorController {
     this.cb = cb;
     this.store = new EditorStateStore(chart);
     this.recorder = new LiveRecorder(this.store);
+    this.scheduler = new EditorAudioScheduler(
+      this.audio,
+      () => this.store.getChart(),
+      () => ({
+        metronomeEnabled: this.metronomeEnabled,
+        hitsoundPreview: this.hitsoundPreview,
+        liveRecordMode: this.liveRecordMode,
+      })
+    );
     const prefs = loadAiPrefs();
     this.aiModalState = {
       engine: prefs.lastEngine,
@@ -111,6 +125,11 @@ export class TrackEditorController {
       localDifficultyMode: 'auto',
       lastResult: null,
     };
+
+    const decodedDurMs = this.audio.getDurationMs();
+    if (decodedDurMs > 0) {
+      this.store.syncDurationMs(decodedDurMs);
+    }
 
     this.renderShell();
     this.initTimeline(initialPlayheadMs);
@@ -121,6 +140,9 @@ export class TrackEditorController {
       this.timeline?.render();
       this.refreshToolbarState();
       this.refreshInspectorValues();
+      if (this.audio.isPlaying()) {
+        this.scheduler.reset(this.audio.getAudioRenderTimeMs());
+      }
     });
 
     // Extract fast waveform immediately for timeline rendering; defer deep STFT slightly for instant UI paint
@@ -139,6 +161,7 @@ export class TrackEditorController {
   destroy(): void {
     this.closeAiModal?.();
     this.closeAiModal = null;
+    this.scheduler.stop();
     this.stopLoop();
     this.audio.stop();
     this.unsubscribeStore?.();
@@ -158,6 +181,18 @@ export class TrackEditorController {
 
   getPlayheadMs(): number {
     return this.timeline?.getPlayheadMs() ?? 0;
+  }
+
+  private getAudioOffsetMs(): number {
+    return this.cb.getAudioOffsetMs?.() ?? 0;
+  }
+
+  /**
+   * Hardware-presented song time compensated for device `audioOffsetMs` scaled by `playbackRate`,
+   * matching Gameplay & Test Mode 1:1 across all playback speeds (0.5x..1.25x).
+   */
+  private getEffectiveEditorTimeMs(atPerfMs?: number): number {
+    return this.audio.getCurrentTimeMs(atPerfMs) - this.getAudioOffsetMs() * this.playbackRate;
   }
 
   private ensureDeepFeatures(): DeepAudioFeatures | null {
@@ -282,7 +317,7 @@ export class TrackEditorController {
     this.timeline = new TimelineCanvas(canvas, this.store, {
       onPlayheadScrub: (ms) => {
         if (this.audio.isPlaying()) {
-          this.audio.play(ms, this.playbackRate);
+          this.startTransportFrom(ms);
         }
         this.updateClockDisplay(ms);
       },
@@ -318,6 +353,8 @@ export class TrackEditorController {
     this.container.querySelector('#ed-btn-save')?.addEventListener('click', () => void this.saveNow(false));
 
     this.container.querySelector('#ed-btn-test')?.addEventListener('click', () => {
+      this.scheduler.stop();
+      this.stopLoop();
       this.audio.stop();
       this.cb.onPlaytest(this.store.getSnapshot(), this.getPlayheadMs());
     });
@@ -341,9 +378,11 @@ export class TrackEditorController {
             'MODE REKAM AKTIF — Ketuk / tahan / geser 4 pad bawah saat lagu berjalan!';
         }
         if (!this.audio.isPlaying()) this.togglePlay();
+        else this.scheduler.reset(this.audio.getAudioRenderTimeMs());
       } else {
         this.recorder.clear();
         this.updateToolHint();
+        if (this.audio.isPlaying()) this.scheduler.reset(this.audio.getAudioRenderTimeMs());
       }
       this.timeline?.resize();
     });
@@ -359,10 +398,13 @@ export class TrackEditorController {
 
     padsEl.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      const evPerfMs = resolveEventPerfTimeMs(e.timeStamp);
       const lane = mapPadLane(e.clientX);
       padPointerLane.set(e.pointerId, lane);
       padsEl.querySelector(`[data-lane="${lane}"]`)?.classList.add('pressed');
-      const nowMs = this.audio.isPlaying() ? this.audio.getCurrentTimeMs() : this.getPlayheadMs();
+      const nowMs = this.audio.isPlaying()
+        ? Math.max(0, this.getEffectiveEditorTimeMs(evPerfMs))
+        : this.getPlayheadMs();
       this.recorder.pointerDown(e.pointerId, lane, nowMs);
       this.audio.getHitsound().playHit('PERFECT', 'tap');
     });
@@ -371,22 +413,28 @@ export class TrackEditorController {
       const prev = padPointerLane.get(e.pointerId);
       if (prev === undefined) return;
       e.preventDefault();
+      const evPerfMs = resolveEventPerfTimeMs(e.timeStamp);
       const lane = mapPadLane(e.clientX);
       if (lane !== prev) {
         padsEl.querySelector(`[data-lane="${prev}"]`)?.classList.remove('pressed');
         padsEl.querySelector(`[data-lane="${lane}"]`)?.classList.add('pressed');
         padPointerLane.set(e.pointerId, lane);
       }
-      const nowMs = this.audio.isPlaying() ? this.audio.getCurrentTimeMs() : this.getPlayheadMs();
+      const nowMs = this.audio.isPlaying()
+        ? Math.max(0, this.getEffectiveEditorTimeMs(evPerfMs))
+        : this.getPlayheadMs();
       this.recorder.pointerMove(e.pointerId, lane, nowMs);
     });
 
     const endPad = (e: PointerEvent) => {
       const prev = padPointerLane.get(e.pointerId);
       if (prev === undefined) return;
+      const evPerfMs = resolveEventPerfTimeMs(e.timeStamp);
       padPointerLane.delete(e.pointerId);
       padsEl.querySelector(`[data-lane="${prev}"]`)?.classList.remove('pressed');
-      const nowMs = this.audio.isPlaying() ? this.audio.getCurrentTimeMs() : this.getPlayheadMs();
+      const nowMs = this.audio.isPlaying()
+        ? Math.max(0, this.getEffectiveEditorTimeMs(evPerfMs))
+        : this.getPlayheadMs();
       const created = this.recorder.pointerUp(e.pointerId, nowMs);
       if (created === 'hold') this.audio.getHitsound().playHit('PERFECT', 'release');
     };
@@ -483,19 +531,35 @@ export class TrackEditorController {
     this.statusHintEl.textContent = hints[this.tool];
   }
 
+  private startTransportFrom(startMs: number): void {
+    const clampedStart = Math.max(0, startMs);
+    this.playStartMs = clampedStart;
+    this.waitingPreRoll = true;
+    this.audio.play(clampedStart, this.playbackRate);
+    this.scheduler.start(clampedStart);
+    if (this.playBtnEl) this.playBtnEl.textContent = '❚❚ Jeda';
+    this.startLoop();
+  }
+
+  private pauseTransport(): void {
+    const effNow = this.waitingPreRoll
+      ? this.playStartMs
+      : Math.max(0, this.getEffectiveEditorTimeMs());
+    this.audio.pause();
+    this.scheduler.stop();
+    this.stopLoop();
+    this.waitingPreRoll = false;
+    this.timeline?.setPlayheadMs(effNow);
+    this.timeline?.render();
+    this.updateClockDisplay(effNow);
+    if (this.playBtnEl) this.playBtnEl.textContent = '▶ Putar';
+  }
+
   private togglePlay(): void {
     if (this.audio.isPlaying()) {
-      const pausedAt = this.audio.pause();
-      this.stopLoop();
-      this.timeline?.setPlayheadMs(pausedAt);
-      if (this.playBtnEl) this.playBtnEl.textContent = '▶ Putar';
+      this.pauseTransport();
     } else {
-      const startMs = this.getPlayheadMs();
-      this.lastBeatIndex = Math.floor(this.store.msToBeat(startMs));
-      this.lastPreviewNoteMs = startMs;
-      this.audio.play(startMs, this.playbackRate);
-      if (this.playBtnEl) this.playBtnEl.textContent = '❚❚ Jeda';
-      this.startLoop();
+      this.startTransportFrom(this.getPlayheadMs());
     }
   }
 
@@ -522,10 +586,7 @@ export class TrackEditorController {
   private openAiAssistant(): void {
     if (this.closeAiModal) return;
     if (this.audio.isPlaying()) {
-      const pausedAt = this.audio.pause();
-      this.stopLoop();
-      this.timeline?.setPlayheadMs(pausedAt);
-      if (this.playBtnEl) this.playBtnEl.textContent = '▶ Putar';
+      this.pauseTransport();
     }
     this.closeAiModal = openAiChartModal(document.body, this.aiModalState, {
       getChart: () => this.store.getChart(),
@@ -590,6 +651,10 @@ export class TrackEditorController {
             <button class="btn-mini" data-off-delta="1">+1</button>
             <button class="btn-mini" data-off-delta="10">+10</button>
           </div>
+          <label class="toggle-row" style="margin-top:6px">
+            <span>Ikut geser semua note saat ubah Offset</span>
+            <input type="checkbox" id="ed-chk-shift-notes" ${this.shiftNotesWithOffset ? 'checked' : ''} />
+          </label>
         </div>
 
         <div class="insp-card">
@@ -644,37 +709,52 @@ export class TrackEditorController {
         const feat = this.ensureDeepFeatures();
         if (!feat) return;
         this.store.setBpm(feat.estimatedBpm);
-        this.store.setOffsetMs(feat.estimatedOffsetMs);
+        this.store.setOffsetMs(feat.estimatedOffsetMs, this.shiftNotesWithOffset);
         this.cb.onToast(
           `Terdeteksi ~${feat.estimatedBpm} BPM • Offset ${feat.estimatedOffsetMs}ms`
         );
       });
 
       body.querySelector('#ed-offset-slider')?.addEventListener('input', (e) => {
-        this.store.setOffsetMs(Number((e.target as HTMLInputElement).value));
+        this.store.setOffsetMs(Number((e.target as HTMLInputElement).value), this.shiftNotesWithOffset);
       });
       body.querySelectorAll<HTMLButtonElement>('[data-off-delta]').forEach((b) => {
         b.addEventListener('click', () => {
-          this.store.setOffsetMs(this.store.getChart().offsetMs + Number(b.dataset.offDelta));
+          this.store.setOffsetMs(
+            this.store.getChart().offsetMs + Number(b.dataset.offDelta),
+            this.shiftNotesWithOffset
+          );
         });
+      });
+      body.querySelector('#ed-chk-shift-notes')?.addEventListener('change', (e) => {
+        this.shiftNotesWithOffset = (e.target as HTMLInputElement).checked;
       });
 
       body.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => {
         b.addEventListener('click', () => {
+          const curPos = this.audio.isPlaying()
+            ? Math.max(0, this.getEffectiveEditorTimeMs())
+            : this.getPlayheadMs();
           this.playbackRate = Number(b.dataset.speed);
           body.querySelectorAll('.speed-pill').forEach((p) => p.classList.remove('active'));
           b.classList.add('active');
           if (this.audio.isPlaying()) {
-            this.audio.play(this.audio.getCurrentTimeMs(), this.playbackRate);
+            this.startTransportFrom(curPos);
           }
         });
       });
 
       body.querySelector('#ed-chk-metro')?.addEventListener('change', (e) => {
         this.metronomeEnabled = (e.target as HTMLInputElement).checked;
+        if (this.audio.isPlaying()) {
+          this.scheduler.reset(this.audio.getAudioRenderTimeMs());
+        }
       });
       body.querySelector('#ed-chk-hit')?.addEventListener('change', (e) => {
         this.hitsoundPreview = (e.target as HTMLInputElement).checked;
+        if (this.audio.isPlaying()) {
+          this.scheduler.reset(this.audio.getAudioRenderTimeMs());
+        }
       });
     } else if (this.activeTab === 'actions') {
       body.innerHTML = `
@@ -870,46 +950,33 @@ export class TrackEditorController {
       }
       this.rafId = requestAnimationFrame(tick);
 
-      const curMs = this.audio.getCurrentTimeMs();
+      // Keep Web Audio lookahead queue topped up every frame in addition to its 25ms interval
+      this.scheduler.tick();
+
+      const rawEffMs = this.getEffectiveEditorTimeMs();
+      if (this.waitingPreRoll) {
+        if (rawEffMs >= this.playStartMs) {
+          this.waitingPreRoll = false;
+        } else {
+          this.timeline?.setPlayheadMs(this.playStartMs);
+          this.timeline?.render();
+          this.updateClockDisplay(this.playStartMs);
+          return;
+        }
+      }
+
+      const curMs = Math.max(0, rawEffMs);
       const dur = Math.max(1000, this.store.getChart().durationMs);
       if (curMs >= dur) {
+        this.scheduler.stop();
         this.audio.stop();
         this.stopLoop();
         if (this.playBtnEl) this.playBtnEl.textContent = '▶ Putar';
         this.timeline?.setPlayheadMs(dur);
         this.timeline?.render();
+        this.updateClockDisplay(dur);
         return;
       }
-
-      // Trigger Metronome click on beat crossings
-      if (this.metronomeEnabled) {
-        const beatIdx = Math.floor(this.store.msToBeat(curMs));
-        if (beatIdx > this.lastBeatIndex && beatIdx >= 0) {
-          this.audio.getHitsound().playMetronome(beatIdx % 4 === 0);
-        }
-        this.lastBeatIndex = beatIdx;
-      }
-
-      // Trigger Hitsound preview when playhead crosses placed notes!
-      if (this.hitsoundPreview && !this.liveRecordMode) {
-        const notes = this.store.getChart().notes;
-        for (const n of notes) {
-          if (n.timeMs > this.lastPreviewNoteMs && n.timeMs <= curMs) {
-            this.audio.getHitsound().playHit('PERFECT', n.type);
-            break;
-          }
-          if (
-            n.type === 'hold' &&
-            n.endTimeMs !== undefined &&
-            n.endTimeMs > this.lastPreviewNoteMs &&
-            n.endTimeMs <= curMs
-          ) {
-            this.audio.getHitsound().playHit('PERFECT', 'release');
-            break;
-          }
-        }
-      }
-      this.lastPreviewNoteMs = curMs;
 
       this.timeline?.setPlayheadMs(curMs);
       this.timeline?.render();

@@ -100,15 +100,15 @@ export function extractWaveform(buffer: AudioBuffer, binsPerSecond = 80): Wavefo
   const durationSec = buffer.duration;
   const totalBins = Math.max(1, Math.ceil(durationSec * binsPerSecond));
   const peaks = new Float32Array(totalBins);
-  const samplesPerBin = Math.max(1, Math.floor(buffer.sampleRate / binsPerSecond));
+  const sr = buffer.sampleRate;
   const numCh = buffer.numberOfChannels;
   const ch0 = buffer.getChannelData(0);
   const ch1 = numCh > 1 ? buffer.getChannelData(1) : null;
 
   let globalMax = 0.0001;
   for (let b = 0; b < totalBins; b++) {
-    const start = b * samplesPerBin;
-    const end = Math.min(ch0.length, start + samplesPerBin);
+    const start = Math.floor((b * sr) / binsPerSecond);
+    const end = Math.min(ch0.length, Math.max(start + 1, Math.floor(((b + 1) * sr) / binsPerSecond)));
     const step = Math.max(1, Math.floor((end - start) / 48));
     let peak = 0;
     for (let i = start; i < end; i += step) {
@@ -174,8 +174,10 @@ export function extractDeepAudioFeatures(
     mono.set(ch0.subarray(0, monoLen));
   }
 
-  const frameRate = 50; // 20ms hop (sub-frame parabolic interpolation achieves ~2-3ms precision)
-  const hop = Math.max(64, Math.round(effSr / frameRate));
+  const targetFrameRate = 50; // ~20ms hop (sub-frame parabolic interpolation achieves ~2-3ms precision)
+  const hop = Math.max(64, Math.round(effSr / targetFrameRate));
+  const frameRate = effSr / hop; // Exact hop-derived frame rate eliminates cumulative drift
+  const windowCenterMs = ((FFT_SIZE * 0.5) / effSr) * 1000;
   const totalFrames = Math.max(1, Math.floor(Math.max(0, monoLen - FFT_SIZE) / hop) + 1);
   const binHz = effSr / FFT_SIZE;
 
@@ -329,7 +331,7 @@ export function extractDeepAudioFeatures(
   }
 
   // Estimate BPM (68..200) via multi-band onset autocorrelation + octave preference
-  const bpmEst = estimateBpmAndOffset(totalFlux, bassFlux, frameRate, durationMs);
+  const bpmEst = estimateBpmAndOffset(totalFlux, bassFlux, frameRate, durationMs, windowCenterMs);
 
   // Pick adaptive multi-band musical onsets across the entire track (start to finish!)
   const onsets = pickMusicalOnsets({
@@ -343,6 +345,7 @@ export function extractDeepAudioFeatures(
     pitchCurve,
     frameRate,
     durationMs,
+    windowCenterMs,
   });
 
   // Segment entire song into 4-bar structural blocks with motif recurrence detection
@@ -377,7 +380,8 @@ function estimateBpmAndOffset(
   totalFlux: Float32Array,
   bassFlux: Float32Array,
   frameRate: number,
-  durationMs: number
+  durationMs: number,
+  windowCenterMs = 0
 ): { bpm: number; offsetMs: number; confidence: number } {
   const totalFrames = totalFlux.length;
   // Combine bass + overall spectral flux for rock-solid tempo tracking
@@ -387,7 +391,7 @@ function estimateBpmAndOffset(
   }
 
   // Analyze up to 90 seconds from center/body of the song for maximum rhythmic stability
-  const maxAnalyzeFrames = Math.min(totalFrames, frameRate * 90);
+  const maxAnalyzeFrames = Math.min(totalFrames, Math.round(frameRate * 90));
   const startFrame =
     totalFrames > maxAnalyzeFrames ? Math.floor((totalFrames - maxAnalyzeFrames) * 0.35) : 0;
   const endFrame = startFrame + maxAnalyzeFrames;
@@ -459,7 +463,7 @@ function estimateBpmAndOffset(
   for (let phase = 0; phase < beatMs; phase += 4) {
     let score = 0;
     for (let t = phase; t < maxScanMs; t += beatMs) {
-      const f = Math.round((t / 1000) * frameRate);
+      const f = Math.round(((t - windowCenterMs) / 1000) * frameRate);
       if (f >= 0 && f < beatEnv.length) {
         score += beatEnv[f] + bassFlux[f] * 0.45;
         if (f > 0) score += beatEnv[f - 1] * 0.35;
@@ -490,6 +494,7 @@ function pickMusicalOnsets(params: {
   pitchCurve: Float32Array;
   frameRate: number;
   durationMs: number;
+  windowCenterMs?: number;
 }): MusicalOnsetEvent[] {
   const {
     totalFlux,
@@ -502,6 +507,7 @@ function pickMusicalOnsets(params: {
     pitchCurve,
     frameRate,
     durationMs,
+    windowCenterMs = 0,
   } = params;
 
   const totalFrames = totalFlux.length;
@@ -566,7 +572,7 @@ function pickMusicalOnsets(params: {
     }
     const timeMs = Math.max(
       0,
-      Math.min(durationMs - 100, Math.round(((f + subOffset) / frameRate) * 1000))
+      Math.min(durationMs - 100, Math.round(((f + subOffset) / frameRate) * 1000 + windowCenterMs))
     );
 
     // Measure harmonic sustain duration & pitch glide movement after this onset

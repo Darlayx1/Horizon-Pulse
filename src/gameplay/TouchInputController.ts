@@ -4,10 +4,31 @@ import { DEFAULT_KEY_BINDINGS } from '../storage/settings';
 
 export interface TouchInputCallbacks {
   getHighwayBounds: () => { leftNorm: number; rightNorm: number };
-  onDown: (pointerId: number, lane: LaneIndex, laneFloat: number) => void;
-  onMove: (pointerId: number, lane: LaneIndex, laneFloat: number) => void;
-  onUp: (pointerId: number, lane: LaneIndex) => void;
+  onDown: (pointerId: number, lane: LaneIndex, laneFloat: number, eventPerfMs: number) => void;
+  onMove: (pointerId: number, lane: LaneIndex, laneFloat: number, eventPerfMs: number) => void;
+  onUp: (pointerId: number, lane: LaneIndex, eventPerfMs: number) => void;
   onLanePressVisual: (lane: LaneIndex, pressed: boolean) => void;
+}
+
+/**
+ * Validates a DOM `Event.timeStamp` against `performance.now()` and returns a trustworthy
+ * high-resolution timestamp in the `performance.now()` domain. Falls back cleanly on synthetic
+ * events or browsers where `timeStamp` uses epoch ms instead of monotonic ms.
+ */
+export function resolveEventPerfTimeMs(
+  eventTimeStamp: number,
+  perfNow: number = performance.now()
+): number {
+  if (
+    typeof eventTimeStamp === 'number' &&
+    Number.isFinite(eventTimeStamp) &&
+    eventTimeStamp > 0 &&
+    eventTimeStamp <= perfNow + 2 &&
+    perfNow - eventTimeStamp <= 80
+  ) {
+    return Math.min(perfNow, eventTimeStamp);
+  }
+  return perfNow;
 }
 
 /**
@@ -101,13 +122,14 @@ export class TouchInputController {
    */
   releaseAllInputs(notifyUp = true): void {
     if (notifyUp) {
+      const nowPerf = performance.now();
       for (const [pid, lane] of this.pointerLane.entries()) {
-        this.cb.onUp(pid, lane);
+        this.cb.onUp(pid, lane, nowPerf);
       }
       for (const code of this.keyDown) {
         const lane = this.keyToLane.get(code);
         if (lane !== undefined) {
-          this.cb.onUp(10_000 + lane, lane);
+          this.cb.onUp(10_000 + lane, lane, nowPerf);
         }
       }
     }
@@ -154,19 +176,21 @@ export class TouchInputController {
       return;
     }
     e.preventDefault();
+    const evPerfMs = resolveEventPerfTimeMs(e.timeStamp);
     const { lane, laneFloat } = this.mapClientXToLane(e.clientX);
     this.pointerLane.set(e.pointerId, lane);
     this.incLane(lane);
-    this.cb.onDown(e.pointerId, lane, laneFloat);
+    this.cb.onDown(e.pointerId, lane, laneFloat, evPerfMs);
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
     const prevLane = this.pointerLane.get(e.pointerId);
     if (prevLane === undefined) return;
+    const evPerfMs = resolveEventPerfTimeMs(e.timeStamp);
     if (e.pointerType === 'mouse' && e.buttons === 0) {
       this.pointerLane.delete(e.pointerId);
       this.decLane(prevLane);
-      this.cb.onUp(e.pointerId, prevLane);
+      this.cb.onUp(e.pointerId, prevLane, evPerfMs);
       return;
     }
     e.preventDefault();
@@ -176,15 +200,16 @@ export class TouchInputController {
       this.incLane(lane);
       this.pointerLane.set(e.pointerId, lane);
     }
-    this.cb.onMove(e.pointerId, lane, laneFloat);
+    this.cb.onMove(e.pointerId, lane, laneFloat, evPerfMs);
   };
 
   private handlePointerUp = (e: PointerEvent): void => {
     const prevLane = this.pointerLane.get(e.pointerId);
     if (prevLane === undefined) return;
+    const evPerfMs = resolveEventPerfTimeMs(e.timeStamp);
     this.pointerLane.delete(e.pointerId);
     this.decLane(prevLane);
-    this.cb.onUp(e.pointerId, prevLane);
+    this.cb.onUp(e.pointerId, prevLane, evPerfMs);
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -192,19 +217,21 @@ export class TouchInputController {
     const lane = this.keyToLane.get(e.code);
     if (lane === undefined) return;
     if (this.keyDown.has(e.code)) return;
+    const evPerfMs = resolveEventPerfTimeMs(e.timeStamp);
     this.keyDown.add(e.code);
     const virtualId = 10_000 + lane;
     this.incLane(lane);
-    this.cb.onDown(virtualId, lane, lane);
+    this.cb.onDown(virtualId, lane, lane, evPerfMs);
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
     const lane = this.keyToLane.get(e.code);
     if (lane === undefined) return;
     if (!this.keyDown.has(e.code)) return;
+    const evPerfMs = resolveEventPerfTimeMs(e.timeStamp);
     this.keyDown.delete(e.code);
     const virtualId = 10_000 + lane;
     this.decLane(lane);
-    this.cb.onUp(virtualId, lane);
+    this.cb.onUp(virtualId, lane, evPerfMs);
   };
 }

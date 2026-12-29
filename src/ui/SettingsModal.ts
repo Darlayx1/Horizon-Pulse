@@ -1,4 +1,5 @@
 import type { AudioEngine } from '../audio/AudioEngine';
+import { resolveEventPerfTimeMs } from '../gameplay/TouchInputController';
 import { createDefaultSettings } from '../storage/settings';
 import type {
   FeatureOverride,
@@ -45,8 +46,10 @@ export function openSettingsModal(
   let listeningLane: number | null = null;
   let calibTimer = 0;
   let calibRunning = false;
-  let calibBeatTimes: number[] = [];
+  let calibBeatPerfTimes: number[] = [];
   let calibDeltas: number[] = [];
+  let calibAudioCancels: Array<() => void> = [];
+  let calibVisualTimers: number[] = [];
 
   const overlay = document.createElement('div');
   overlay.className = 'overlay-modal';
@@ -62,6 +65,10 @@ export function openSettingsModal(
     if (calibTimer) window.clearInterval(calibTimer);
     calibTimer = 0;
     calibRunning = false;
+    for (const cancel of calibAudioCancels) cancel();
+    calibAudioCancels = [];
+    for (const tid of calibVisualTimers) window.clearTimeout(tid);
+    calibVisualTimers = [];
     const toggleBtn = overlay.querySelector('#calib-toggle');
     const tapBtn = overlay.querySelector('#calib-tap');
     if (toggleBtn) toggleBtn.textContent = 'Mulai';
@@ -128,6 +135,9 @@ export function openSettingsModal(
               <strong id="set-offset-val" class="mono">${settings.audioOffsetMs} ms</strong>
             </div>
             <input type="range" id="set-offset" class="range-slider" min="-250" max="250" step="1" value="${settings.audioOffsetMs}" />
+            <div class="muted" style="font-size:10.5px;margin-top:2px">
+              Latensi dasar audio (${audio.getEstimatedOutputLatencyMs()} ms) dikompensasi otomatis. Gunakan slider ini untuk penyesuaian halus / Bluetooth.
+            </div>
           </div>
 
           <div class="setting-item">
@@ -463,7 +473,7 @@ export function openSettingsModal(
       emitChange();
     });
 
-    // Calibrator logic (120 BPM = 500ms interval)
+    // Sample-accurate Web Audio Tap Calibrator (120 BPM = 0.5s interval)
     const dot = overlay.querySelector('#calib-dot');
     const statusEl = overlay.querySelector('#calib-status');
     const toggleBtn = overlay.querySelector('#calib-toggle');
@@ -475,42 +485,77 @@ export function openSettingsModal(
           stopCalib();
           return;
         }
-        audio.ensureContext();
         calibRunning = true;
-        calibBeatTimes = [];
+        calibBeatPerfTimes = [];
         calibDeltas = [];
         toggleBtn.textContent = 'Stop';
         tapBtn.classList.remove('hidden');
         statusEl.textContent = 'Ketuk tombol KETUK! tepat pada setiap bunyi (8×)...';
 
-        let beatIdx = 0;
-        const fireBeat = () => {
-          const now = performance.now();
-          calibBeatTimes.push(now);
-          if (calibBeatTimes.length > 16) calibBeatTimes.shift();
-          audio.getHitsound().playMetronome(beatIdx % 4 === 0);
-          beatIdx++;
-          dot.classList.add('beat');
-          setTimeout(() => dot.classList.remove('beat'), 110);
-        };
-        fireBeat();
-        calibTimer = window.setInterval(fireBeat, 500);
+        void audio.ensureRunning().then((ctx) => {
+          if (!calibRunning) return;
+          const beatSec = 0.5;
+          let nextBeatCtx = ctx.currentTime + 0.12;
+          let beatIdx = 0;
+
+          const scheduleAhead = () => {
+            if (!calibRunning) return;
+            const horizon = ctx.currentTime + 0.2;
+            while (nextBeatCtx <= horizon) {
+              const targetCtx = nextBeatCtx;
+              const isDown = beatIdx % 4 === 0;
+              const cancel = audio.getHitsound().playMetronome(isDown, targetCtx);
+              if (cancel) {
+                calibAudioCancels.push(cancel);
+                if (calibAudioCancels.length > 16) calibAudioCancels.shift();
+              }
+
+              const presentedPerfMs = audio.ctxTimeToPresentedPerfMs(targetCtx);
+              calibBeatPerfTimes.push(presentedPerfMs);
+              if (calibBeatPerfTimes.length > 24) calibBeatPerfTimes.shift();
+
+              const delayMs = Math.max(0, Math.round(presentedPerfMs - performance.now()));
+              const tOn = window.setTimeout(() => {
+                if (!calibRunning) return;
+                dot.classList.add('beat');
+                const tOff = window.setTimeout(() => dot.classList.remove('beat'), 110);
+                calibVisualTimers.push(tOff);
+              }, delayMs);
+              calibVisualTimers.push(tOn);
+
+              nextBeatCtx += beatSec;
+              beatIdx++;
+            }
+          };
+
+          scheduleAhead();
+          calibTimer = window.setInterval(scheduleAhead, 40);
+        });
       });
 
       tapBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        if (!calibRunning || calibBeatTimes.length === 0) return;
-        const now = performance.now();
-        const lastBeat = calibBeatTimes[calibBeatTimes.length - 1];
-        const dPrev = now - lastBeat;
-        const dNext = now - (lastBeat + 500);
-        const delta = Math.abs(dPrev) < Math.abs(dNext) ? dPrev : dNext;
-        if (Math.abs(delta) < 220) {
-          calibDeltas.push(delta);
-          const avg = Math.round(calibDeltas.reduce((a, b) => a + b, 0) / calibDeltas.length);
+        if (!calibRunning || calibBeatPerfTimes.length === 0) return;
+        const tapPerfMs = resolveEventPerfTimeMs(e.timeStamp);
+
+        // Find nearest scheduled beat in presented speaker time
+        let bestDelta = Infinity;
+        for (let i = 0; i < calibBeatPerfTimes.length; i++) {
+          const d = tapPerfMs - calibBeatPerfTimes[i];
+          if (Math.abs(d) < Math.abs(bestDelta)) {
+            bestDelta = d;
+          }
+        }
+
+        if (Math.abs(bestDelta) < 220) {
+          calibDeltas.push(bestDelta);
+          const sorted = [...calibDeltas].sort((a, b) => a - b);
+          // Trimmed mean (drop min & max once >= 5 samples) to reject accidental outlier taps
+          const slice = sorted.length >= 5 ? sorted.slice(1, -1) : sorted;
+          const avg = Math.round(slice.reduce((a, b) => a + b, 0) / slice.length);
           statusEl.textContent = `Sampel ${calibDeltas.length}/8 • Rata-rata offset: ${avg} ms`;
           if (calibDeltas.length >= 8) {
-            const clamped = Math.max(-250, Math.min(250, Math.round(avg)));
+            const clamped = Math.max(-250, Math.min(250, avg));
             settings.audioOffsetMs = clamped;
             const offsetIn = overlay.querySelector('#set-offset') as HTMLInputElement | null;
             if (offsetIn) offsetIn.value = String(clamped);

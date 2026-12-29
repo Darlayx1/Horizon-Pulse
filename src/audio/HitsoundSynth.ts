@@ -108,45 +108,73 @@ export class HitsoundSynth {
     return this.pack;
   }
 
-  playHit(grade: JudgmentGrade, kind: HitsoundKind = 'tap'): void {
-    if (!this.enabled) return;
-    if (grade === 'MISS') return;
+  playHit(
+    grade: JudgmentGrade,
+    kind: HitsoundKind = 'tap',
+    atTime?: number
+  ): (() => void) | null {
+    if (!this.enabled) return null;
+    if (grade === 'MISS') return null;
     const now = this.ctx.currentTime;
+    const targetTime = atTime !== undefined ? Math.max(now, atTime) : now;
 
     // Polyphony guard: cap simultaneous hitsounds to 4 within an 8ms window (4 lanes max)
-    if (now - this.lastHitWindowTime < 0.008) {
-      if (this.hitsInWindow >= 4) return;
+    if (Math.abs(targetTime - this.lastHitWindowTime) < 0.008) {
+      if (this.hitsInWindow >= 4) return null;
       this.hitsInWindow++;
     } else {
-      this.lastHitWindowTime = now;
+      this.lastHitWindowTime = targetTime;
       this.hitsInWindow = 1;
     }
 
     const cacheKey = `${this.pack}:${grade}:${grade === 'BAD' ? 'any' : kind}`;
     const baked = this.bakedBuffers.get(cacheKey);
     if (baked) {
-      this.playBakedBuffer(baked, now);
-      return;
+      return this.playBakedBuffer(baked, targetTime);
     }
+
+    const cancelGroup = this.ctx.createGain();
+    cancelGroup.gain.value = 1;
+    cancelGroup.connect(this.gainNode);
 
     if (grade === 'PERFECT') {
-      this.schedulePerfect(this.ctx, this.gainNode, this.noiseBuffer, now, kind, this.pack);
+      this.schedulePerfect(this.ctx, cancelGroup, this.noiseBuffer, targetTime, kind, this.pack);
     } else if (grade === 'GREAT') {
-      this.scheduleGreat(this.ctx, this.gainNode, this.noiseBuffer, now, kind, this.pack);
+      this.scheduleGreat(this.ctx, cancelGroup, this.noiseBuffer, targetTime, kind, this.pack);
     } else {
-      this.scheduleBad(this.ctx, this.gainNode, this.noiseBuffer, now, this.pack);
+      this.scheduleBad(this.ctx, cancelGroup, this.noiseBuffer, targetTime, this.pack);
     }
+
+    return () => {
+      try {
+        cancelGroup.gain.setValueAtTime(0, this.ctx.currentTime);
+        cancelGroup.disconnect();
+      } catch {
+        // Already disconnected
+      }
+    };
   }
 
-  playMetronome(isDownbeat: boolean, atTime?: number): void {
-    const t = atTime ?? this.ctx.currentTime;
+  playMetronome(isDownbeat: boolean, atTime?: number): (() => void) | null {
+    const now = this.ctx.currentTime;
+    const t = atTime !== undefined ? Math.max(now, atTime) : now;
     const cacheKey = `shared:metro:${isDownbeat ? 'down' : 'beat'}`;
     const baked = this.bakedBuffers.get(cacheKey);
     if (baked) {
-      this.playBakedBuffer(baked, t);
-      return;
+      return this.playBakedBuffer(baked, t);
     }
-    this.scheduleMetronome(this.ctx, this.gainNode, t, isDownbeat);
+    const cancelGroup = this.ctx.createGain();
+    cancelGroup.gain.value = 1;
+    cancelGroup.connect(this.gainNode);
+    this.scheduleMetronome(this.ctx, cancelGroup, t, isDownbeat);
+    return () => {
+      try {
+        cancelGroup.gain.setValueAtTime(0, this.ctx.currentTime);
+        cancelGroup.disconnect();
+      } catch {
+        // Already disconnected
+      }
+    };
   }
 
   playUiTap(): void {
@@ -159,11 +187,13 @@ export class HitsoundSynth {
     this.scheduleUiTap(this.ctx, this.gainNode, now);
   }
 
-  private playBakedBuffer(buffer: AudioBuffer, atTime: number): void {
+  private playBakedBuffer(buffer: AudioBuffer, atTime: number): () => void {
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(this.gainNode);
+    let stopped = false;
     src.onended = () => {
+      stopped = true;
       src.onended = null;
       try {
         src.disconnect();
@@ -172,6 +202,21 @@ export class HitsoundSynth {
       }
     };
     src.start(atTime);
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      src.onended = null;
+      try {
+        src.stop();
+      } catch {
+        // Already stopped
+      }
+      try {
+        src.disconnect();
+      } catch {
+        // Already disconnected
+      }
+    };
   }
 
   private prebakePack(pack: HitsoundPack): void {

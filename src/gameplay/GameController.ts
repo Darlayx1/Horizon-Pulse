@@ -102,28 +102,34 @@ export class GameController {
     this.scene.highway.setGlowIntensity(this.settings.laneGlowIntensity);
     this.scene.highway.clearEffects();
     this.scene.notes.setNoteScale(this.settings.noteScale);
-    this.scene.loadChartNotes(activeChart.notes, this.settings.noteSpeed);
-    this.scene.warmupPostFX();
 
     this.judgment = new JudgmentEngine(activeChart, startFromMs, (ev) => {
       this.handleJudgmentFeedback(ev);
     });
+    // Load the exact filtered & sorted active note list so Test Mode never renders ghost notes
+    this.scene.loadChartNotes([...this.judgment.getActiveNotes()], this.settings.noteSpeed);
+    this.scene.warmupPostFX();
 
     this.input = new TouchInputController(
       touchSurface,
       {
         getHighwayBounds: () => this.scene.getHighwayScreenBounds(),
-        onDown: (pid, lane, laneFloat) => {
+        onDown: (pid, lane, laneFloat, eventPerfMs) => {
           if (!this.running || this.paused || !this.judgment) return;
-          this.judgment.handlePointerDown(pid, lane, laneFloat, this.getEffectiveSongTimeMs());
+          this.judgment.handlePointerDown(
+            pid,
+            lane,
+            laneFloat,
+            this.getEffectiveSongTimeMs(eventPerfMs)
+          );
         },
-        onMove: (pid, _lane, laneFloat) => {
+        onMove: (pid, _lane, laneFloat, eventPerfMs) => {
           if (!this.running || this.paused || !this.judgment) return;
-          this.judgment.handlePointerMove(pid, laneFloat, this.getEffectiveSongTimeMs());
+          this.judgment.handlePointerMove(pid, laneFloat, this.getEffectiveSongTimeMs(eventPerfMs));
         },
-        onUp: (pid) => {
+        onUp: (pid, _lane, eventPerfMs) => {
           if (!this.running || this.paused || !this.judgment) return;
-          this.judgment.handlePointerUp(pid, this.getEffectiveSongTimeMs());
+          this.judgment.handlePointerUp(pid, this.getEffectiveSongTimeMs(eventPerfMs));
         },
         onLanePressVisual: (lane, pressed) => {
           this.scene.setLanePressed(lane, pressed);
@@ -136,9 +142,12 @@ export class GameController {
 
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
-    // Start with a smooth 2.0s lead-in when starting from 0, or 1.4s lead-in from mid-song playtest
-    const leadInStart = startFromMs <= 0 ? -2000 : Math.max(-1400, startFromMs - 1400);
-    this.audio.play(leadInStart, 1.0);
+    // Start with a smooth 2.0s lead-in from start, or 1.4s lead-in from mid-song playtest,
+    // compensating for user audioOffsetMs so visual lead-in duration is always consistent.
+    const leadInMs = startFromMs <= 0 ? 2000 : 1400;
+    const audioStartMs = startFromMs - leadInMs + this.settings.audioOffsetMs;
+    const fadeInSec = startFromMs > 0 ? 0.06 : 0;
+    this.audio.play(audioStartMs, 1.0, fadeInSec);
 
     this.scene.setFrameHooks(
       (dt, beatEnergy) => this.onFrame(dt, beatEnergy),
@@ -195,9 +204,14 @@ export class GameController {
     }
   };
 
-  private getEffectiveSongTimeMs(): number {
-    const totalOffset = (this.chart?.offsetMs ?? 0) + this.settings.audioOffsetMs;
-    return this.audio.getCurrentTimeMs() - totalOffset;
+  /**
+   * Returns effective gameplay song time in absolute audio milliseconds.
+   * Note: `chart.offsetMs` is the Beat-1 grid anchor already baked into every `note.timeMs`
+   * by the Editor, AI Composers, and Built-in charts — only `settings.audioOffsetMs` (device/BT calibration)
+   * is subtracted here so Editor Mode, Test Mode, and Play Mode stay 100% in sync!
+   */
+  private getEffectiveSongTimeMs(atPerfMs?: number): number {
+    return this.audio.getCurrentTimeMs(atPerfMs) - this.settings.audioOffsetMs;
   }
 
   private onFrame(dt: number, beatEnergy: number): void {

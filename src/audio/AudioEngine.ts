@@ -44,6 +44,15 @@ export class AudioEngine {
   private lastObservedCtxTime = -1;
   private lastReturnedSongMs = -Infinity;
 
+  // Hardware DAC output latency tracker (smoothed EMA in seconds)
+  private smoothedLatencySec = 0;
+  private hasLatencySample = false;
+
+  // Suspended AudioContext start guard (prevents clock running ahead before audio starts)
+  private playToken = 0;
+  private pendingPlay: { startMs: number; rate: number; fadeInSec: number; token: number } | null =
+    null;
+
   // Per-frame FFT deduplication & precomputed spectrum bin indices
   private lastFftSamplePerfMs = -1;
   private cachedBarLen = 0;
@@ -70,6 +79,25 @@ export class AudioEngine {
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
+    return this.ctx;
+  }
+
+  /**
+   * Ensures the Web Audio context is created and actively running before transport starts.
+   */
+  async ensureRunning(): Promise<AudioContext> {
+    const ctx = this.ensureContext();
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // Autoplay restriction — will resume on next user gesture
+      }
+    }
+    return ctx;
+  }
+
+  getContext(): AudioContext | null {
     return this.ctx;
   }
 
@@ -174,32 +202,71 @@ export class AudioEngine {
 
   /**
    * Starts playback at `startMs` (can be negative for gameplay lead-in, e.g. -2000ms).
+   * If `AudioContext` is suspended, defers scheduling & PLL anchor until `resume()` resolves
+   * so the song clock never runs ahead and jumps backward.
    */
   play(startMs = 0, rate = 1.0, fadeInSec = 0): void {
+    const token = ++this.playToken;
     const ctx = this.ensureContext();
     this.stopSourceOnly();
     if (!this.currentBuffer || !this.musicGain) return;
 
     this.playbackRate = Math.max(0.25, Math.min(2.0, rate));
+
+    if (ctx.state === 'suspended') {
+      this.pendingPlay = { startMs, rate: this.playbackRate, fadeInSec, token };
+      this.pausedSongMs = startMs;
+      this.lastReturnedSongMs = startMs;
+      this.playing = true;
+      this.paused = false;
+      void ctx
+        .resume()
+        .then(() => {
+          if (this.playToken !== token || !this.pendingPlay) return;
+          const p = this.pendingPlay;
+          this.pendingPlay = null;
+          this.startPlaybackNow(ctx, p.startMs, p.rate, p.fadeInSec);
+        })
+        .catch(() => {
+          if (this.playToken === token) {
+            this.pendingPlay = null;
+            this.playing = false;
+          }
+        });
+      return;
+    }
+
+    this.pendingPlay = null;
+    this.startPlaybackNow(ctx, startMs, this.playbackRate, fadeInSec);
+  }
+
+  private startPlaybackNow(
+    ctx: AudioContext,
+    startMs: number,
+    rate: number,
+    fadeInSec: number
+  ): void {
+    if (!this.currentBuffer || !this.musicGain) return;
+
     const now = ctx.currentTime;
-    const scheduleSafety = 0.04;
+    const scheduleSafety = 0.05;
 
     const src = ctx.createBufferSource();
     src.buffer = this.currentBuffer;
-    src.playbackRate.value = this.playbackRate;
+    src.playbackRate.value = rate;
     src.connect(this.musicGain);
 
     if (fadeInSec > 0) {
       this.musicGain.gain.cancelScheduledValues(now);
-      this.musicGain.gain.setValueAtTime(0.001, now);
-      this.musicGain.gain.linearRampToValueAtTime(this.musicVolume, now + fadeInSec);
+      this.musicGain.gain.setValueAtTime(0.001, now + scheduleSafety);
+      this.musicGain.gain.linearRampToValueAtTime(this.musicVolume, now + scheduleSafety + fadeInSec);
     } else {
       this.musicGain.gain.cancelScheduledValues(now);
       this.musicGain.gain.setValueAtTime(this.musicVolume, now);
     }
 
     if (startMs < 0) {
-      const leadSec = -startMs / 1000 / this.playbackRate;
+      const leadSec = -startMs / 1000 / rate;
       src.start(now + scheduleSafety + leadSec, 0);
       this.anchorCtxTime = now + scheduleSafety;
       this.anchorSongMs = startMs;
@@ -210,9 +277,12 @@ export class AudioEngine {
       this.anchorSongMs = offsetSec * 1000;
     }
 
-    // Initialize high-refresh PLL interpolator right at the scheduled audio anchor
-    const initialSongMs = this.anchorSongMs + (now - this.anchorCtxTime) * 1000 * this.playbackRate;
-    this.pllPerfAnchorMs = performance.now();
+    // Initialize high-refresh PLL interpolator at the hardware-presented audio clock
+    const perfNow = performance.now();
+    const latSec = this.sampleOutputLatencySec(ctx, perfNow);
+    const presentedCtxTime = now - latSec;
+    const initialSongMs = this.anchorSongMs + (presentedCtxTime - this.anchorCtxTime) * 1000 * rate;
+    this.pllPerfAnchorMs = perfNow;
     this.pllSongAnchorMs = initialSongMs;
     this.lastObservedCtxTime = now;
     this.lastReturnedSongMs = initialSongMs;
@@ -225,6 +295,8 @@ export class AudioEngine {
   pause(): number {
     if (!this.playing) return this.pausedSongMs;
     this.pausedSongMs = this.getCurrentTimeMs();
+    this.playToken++;
+    this.pendingPlay = null;
     this.stopSourceOnly();
     this.playing = false;
     this.paused = true;
@@ -237,6 +309,8 @@ export class AudioEngine {
   }
 
   stop(): void {
+    this.playToken++;
+    this.pendingPlay = null;
     this.stopSourceOnly();
     this.playing = false;
     this.paused = false;
@@ -252,24 +326,127 @@ export class AudioEngine {
     return this.paused;
   }
 
+  isPendingStart(): boolean {
+    return this.pendingPlay !== null;
+  }
+
   getPlaybackRate(): number {
     return this.playbackRate;
   }
 
   /**
-   * Returns sub-millisecond monotonic song time in milliseconds.
-   * Fuses `performance.now()` with `AudioContext.currentTime` via a gentle PLL so
-   * high-refresh displays (120Hz / 144Hz / 165Hz / 240Hz+) glide smoothly between
-   * Web Audio's 2.67–5.8ms render quanta while remaining locked to audio hardware time.
+   * Estimates the Web Audio hardware output latency (seconds between `ctx.currentTime`
+   * rendering and sound actually leaving the device DAC/speakers).
    */
-  getCurrentTimeMs(): number {
+  getEstimatedOutputLatencySec(): number {
+    if (!this.ctx) return this.smoothedLatencySec;
+    return this.sampleOutputLatencySec(this.ctx, performance.now());
+  }
+
+  getEstimatedOutputLatencyMs(): number {
+    return Math.round(this.getEstimatedOutputLatencySec() * 1000);
+  }
+
+  private sampleOutputLatencySec(ctx: AudioContext, perfNow: number): number {
+    let rawLatency = -1;
+
+    if (typeof ctx.getOutputTimestamp === 'function') {
+      try {
+        const ts = ctx.getOutputTimestamp();
+        if (
+          ts &&
+          typeof ts.contextTime === 'number' &&
+          Number.isFinite(ts.contextTime) &&
+          ts.contextTime > 0 &&
+          typeof ts.performanceTime === 'number' &&
+          Number.isFinite(ts.performanceTime) &&
+          ts.performanceTime > 0
+        ) {
+          const perfDeltaSec = (perfNow - ts.performanceTime) / 1000;
+          const presentedCtxTime = ts.contextTime + perfDeltaSec;
+          const implied = ctx.currentTime - presentedCtxTime;
+          if (Number.isFinite(implied) && implied >= 0 && implied <= 0.5) {
+            rawLatency = implied;
+          }
+        }
+      } catch {
+        // Fallback below if browser throws on getOutputTimestamp
+      }
+    }
+
+    if (rawLatency < 0) {
+      const extCtx = ctx as AudioContext & { outputLatency?: number; baseLatency?: number };
+      const outLat =
+        typeof extCtx.outputLatency === 'number' && Number.isFinite(extCtx.outputLatency)
+          ? Math.max(0, extCtx.outputLatency)
+          : 0;
+      const baseLat =
+        typeof extCtx.baseLatency === 'number' && Number.isFinite(extCtx.baseLatency)
+          ? Math.max(0, extCtx.baseLatency)
+          : 0;
+      rawLatency = Math.min(0.5, outLat + baseLat);
+    }
+
+    if (!this.hasLatencySample) {
+      this.smoothedLatencySec = rawLatency;
+      this.hasLatencySample = true;
+    } else {
+      this.smoothedLatencySec += (rawLatency - this.smoothedLatencySec) * 0.15;
+    }
+    return this.smoothedLatencySec;
+  }
+
+  /**
+   * Returns the current song position in the Web Audio render clock (`ctx.currentTime` domain).
+   * Use this for sample-accurate audio scheduling (metronome, hitsound lookahead).
+   */
+  getAudioRenderTimeMs(): number {
+    if (!this.playing || !this.ctx) return this.pausedSongMs;
+    if (this.pendingPlay) return this.pendingPlay.startMs;
+    return this.anchorSongMs + (this.ctx.currentTime - this.anchorCtxTime) * 1000 * this.playbackRate;
+  }
+
+  /**
+   * Converts an absolute song timestamp (ms) into the exact `AudioContext.currentTime`
+   * when that musical moment is rendered to the audio graph.
+   */
+  songMsToCtxTime(songMs: number): number {
+    if (!this.ctx || this.pendingPlay) return this.ctx?.currentTime ?? 0;
+    return this.anchorCtxTime + (songMs - this.anchorSongMs) / (1000 * this.playbackRate);
+  }
+
+  /**
+   * Converts a scheduled `AudioContext.currentTime` into the `performance.now()` timestamp (ms)
+   * when that sound will physically reach the device speakers/headphones.
+   */
+  ctxTimeToPresentedPerfMs(targetCtxTime: number): number {
+    const perfNow = performance.now();
+    if (!this.ctx) return perfNow;
+    const latSec = this.sampleOutputLatencySec(this.ctx, perfNow);
+    const presentedCtxNow = this.ctx.currentTime - latSec;
+    return perfNow + (targetCtxTime - presentedCtxNow) * 1000;
+  }
+
+  /**
+   * Returns sub-millisecond monotonic hardware-presented song time in milliseconds.
+   * Fuses `performance.now()` with hardware-compensated `AudioContext.currentTime` via a gentle PLL.
+   * Optionally pass `atPerfMs` (e.g. from `PointerEvent.timeStamp`) to query the exact song time
+   * at a past input event without disturbing frame rendering monotonicity.
+   */
+  getCurrentTimeMs(atPerfMs?: number): number {
     if (!this.playing || !this.ctx) {
       return this.pausedSongMs;
+    }
+    if (this.pendingPlay) {
+      return this.pendingPlay.startMs;
     }
 
     const ctxTime = this.ctx.currentTime;
     const perfNow = performance.now();
-    const ctxSongMs = this.anchorSongMs + (ctxTime - this.anchorCtxTime) * 1000 * this.playbackRate;
+    const latSec = this.sampleOutputLatencySec(this.ctx, perfNow);
+    const presentedCtxTime = ctxTime - latSec;
+    const ctxSongMs =
+      this.anchorSongMs + (presentedCtxTime - this.anchorCtxTime) * 1000 * this.playbackRate;
     let estSongMs = this.pllSongAnchorMs + (perfNow - this.pllPerfAnchorMs) * this.playbackRate;
 
     if (ctxTime !== this.lastObservedCtxTime) {
@@ -287,6 +464,11 @@ export class AudioEngine {
         this.pllSongAnchorMs = corrected;
         this.pllPerfAnchorMs = perfNow;
       }
+    }
+
+    if (atPerfMs !== undefined && Number.isFinite(atPerfMs)) {
+      const clampedDeltaMs = Math.max(-120, Math.min(20, atPerfMs - perfNow));
+      return estSongMs + clampedDeltaMs * this.playbackRate;
     }
 
     // Enforce monotonic forward progress so notes never micro-jitter backwards by 0.1ms
