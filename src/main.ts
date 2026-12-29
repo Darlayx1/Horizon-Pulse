@@ -76,6 +76,7 @@ class HorizonPulseApp {
     this.applyAudioSettings();
 
     this.scene = new HorizonScene(canvas, this.settings.graphicsQuality);
+    this.scene.applyVisualSettings(this.settings);
     this.scene.start();
 
     this.registerServiceWorker();
@@ -119,6 +120,7 @@ class HorizonPulseApp {
     this.audio.setMusicVolume(this.settings.musicVolume);
     this.audio.setSfxVolume(this.settings.sfxVolume);
     this.audio.setHitsoundEnabled(this.settings.hitsoundEnabled);
+    this.audio.setHitsoundPack(this.settings.hitsoundPack);
   }
 
   private toast(msg: string): void {
@@ -176,8 +178,10 @@ class HorizonPulseApp {
 
   // --- Screen 2: Song Select ---
 
-  private showSongSelect(autoPreview = true): void {
-    this.cleanupActiveModes();
+  private showSongSelect(autoPreview = true, keepAudio = false): void {
+    if (!keepAudio) {
+      this.cleanupActiveModes();
+    }
     this.inPlaytest = false;
     this.editorContext = null;
     this.scene.setMode('menu');
@@ -200,14 +204,18 @@ class HorizonPulseApp {
       {
         onBack: () => this.showTitle(),
         onSelectSong: (song) => {
+          const sameSong = this.selectedSongId === song.id;
           this.selectedSongId = song.id;
           this.audio.getHitsound().playUiTap();
-          this.showSongSelect(true);
+          if (!sameSong) {
+            this.showSongSelect(true, false);
+          }
         },
         onSelectDiff: (diff) => {
+          if (this.selectedDiff === diff) return;
           this.selectedDiff = diff;
           this.audio.getHitsound().playUiTap();
-          this.showSongSelect(false);
+          this.showSongSelect(false, true);
         },
         onPlay: (song, chart) => {
           void this.startGameplay(song, chart, 0, false);
@@ -221,7 +229,7 @@ class HorizonPulseApp {
           void deleteCustomSong(song.id).then(async () => {
             await this.refreshLibrary();
             this.toast(`"${song.title}" dihapus`);
-            this.showSongSelect(false);
+            this.showSongSelect(false, false);
           });
         },
         onSettings: () => this.openSettingsFlow(),
@@ -277,7 +285,7 @@ class HorizonPulseApp {
     this.activeHud = new GameplayHUD(
       this.uiRoot,
       chart,
-      this.settings.showFastLate,
+      this.settings,
       isPlaytest,
       {
         onPause: () => this.gameController?.pause(),
@@ -304,8 +312,8 @@ class HorizonPulseApp {
       this.audio,
       this.settings,
       {
-        onHudUpdate: (stats, songTimeMs, durationMs, spectrumBars, beatEnergy) => {
-          this.activeHud?.updateStats(stats, songTimeMs, durationMs, spectrumBars, beatEnergy);
+        onHudUpdate: (stats, songTimeMs, durationMs, spectrumBars, beatEnergy, dt, perf) => {
+          this.activeHud?.updateStats(stats, songTimeMs, durationMs, spectrumBars, beatEnergy, dt, perf);
         },
         onJudgment: (ev) => {
           this.activeHud?.showJudgment(ev);
@@ -324,6 +332,7 @@ class HorizonPulseApp {
     const syncHudAnchors = () => {
       this.activeHud?.setComboAnchorX(this.scene.getComboCenterNormX(-6.0));
       this.activeHud?.setJudgeAnchorY(this.scene.getJudgeAnchorNormY(-0.95));
+      this.gameController?.refreshInputLayout();
     };
     syncHudAnchors();
     this.scene.setOnViewportChange(syncHudAnchors);
@@ -484,11 +493,11 @@ class HorizonPulseApp {
   private openSettingsFlow(): void {
     openSettingsModal(document.body, this.settings, this.audio, {
       onChange: (next) => {
-        const qualityChanged = next.graphicsQuality !== this.settings.graphicsQuality;
         this.settings = next;
         saveSettings(next);
         this.applyAudioSettings();
-        if (qualityChanged) this.scene.applyQuality(next.graphicsQuality);
+        this.scene.applyVisualSettings(next);
+        this.activeHud?.applySettings(next);
         this.gameController?.updateSettings(next);
       },
       onClose: () => undefined,

@@ -3,15 +3,16 @@ import {
   findSimultaneousNoteIds,
   resolveNoteVisualKind,
   type ChartNote,
+  type NoteVisualKind,
   type SlidePoint,
 } from '../types/chart';
 import { LANE_WIDTH, PERFECT_LINE_Z, laneToX } from './HighwayTrack';
 
 export const NOTE_DIMENSIONS = {
-  width: LANE_WIDTH - 0.12,            // 1.56 (~93% of lane width, clear inter-lane gap)
-  depth: 0.88,                         // +57% deeper front-to-back for bold readability
-  height: 0.22,                        // solid 3D beveled thickness
-  holdRibbonWidth: LANE_WIDTH * 0.78,  // 1.31
+  width: LANE_WIDTH - 0.12, // 1.56 (~93% of lane width, clear inter-lane gap)
+  depth: 0.88, // +57% deeper front-to-back for bold readability
+  height: 0.22, // solid 3D beveled thickness
+  holdRibbonWidth: LANE_WIDTH * 0.78, // 1.31
   slideRibbonHalfWidth: LANE_WIDTH * 0.41, // total width 1.38
 } as const;
 
@@ -21,59 +22,75 @@ export interface NoteVisualState {
   currentGuideLane?: number;
 }
 
+interface PreparedNote {
+  note: ChartNote;
+  visualKind: NoteVisualKind;
+  endTimeMs: number;
+  x: number;
+}
+
 interface SimultaneousBarEntry {
   timeMs: number;
-  minLane: number;
-  maxLane: number;
+  centerX: number;
+  span: number;
   noteIds: string[];
-  mesh: THREE.Mesh;
 }
 
-interface TapVisual {
-  group: THREE.Group;
-}
-
-interface HoldVisual {
+interface HoldPoolSlot {
   group: THREE.Group;
   head: THREE.Mesh;
   body: THREE.Mesh;
-  bodyMat: THREE.MeshBasicMaterial;
   tailCap: THREE.Mesh;
   releaseRing: THREE.Mesh;
-  releaseRingMat: THREE.MeshBasicMaterial;
-  isAdditive: boolean;
 }
 
 interface SlideVisual {
   group: THREE.Group;
   ribbon: THREE.Mesh;
-  ribbonMat: THREE.MeshBasicMaterial;
   head: THREE.Mesh;
   tail: THREE.Mesh;
   guideOrb: THREE.Mesh;
   points: SlidePoint[];
-  isAdditive: boolean;
+  note: ChartNote;
 }
 
+const TAP_INST_CAPACITY = 160;
+const SIM_INST_CAPACITY = 80;
+const HOLD_POOL_SIZE = 24;
+
 /**
- * Wide, Crisp, High-Contrast 3D Beveled Note Renderer for Horizon Pulse:
- * - Idle notes are solid, wide, and razor-sharp without hazy bloom or asphalt under-glow.
- * - Active interactions (holding a Hold ribbon or gliding a Slide ribbon) transition
- *   dynamically into vivid HDR energy glow + release rings + glowing guide orbs.
+ * High-Performance Instanced 3D Beveled Note Renderer for Horizon Pulse (120–240+ FPS):
+ * - All Tap notes, Top Plates, Special Chevron Trails & Simultaneous Bars render via
+ *   InstancedMesh pools (max 6 draw calls regardless of stream density)
+ * - Reusable Hold slot pool + shared Idle/Active/Missed materials eliminate
+ *   per-note allocations AND `material.needsUpdate = true` micro-stutters on Hold/Slide activation
+ * - Monotonic sliding-window cursor processes only O(visible) notes per frame
+ * - Supports live Note Size Scaling (85%..115%) and exposes `hasActiveGlow()` for dynamic bloom
  */
 export class NoteRenderer3D {
   readonly group = new THREE.Group();
 
-  private notes: ChartNote[] = [];
-  private tapMap = new Map<string, TapVisual>();
-  private holdMap = new Map<string, HoldVisual>();
-  private slideMap = new Map<string, SlideVisual>();
+  private preparedNotes: PreparedNote[] = [];
   private simBars: SimultaneousBarEntry[] = [];
+  private slideMap = new Map<string, SlideVisual>();
+  private slideList: SlideVisual[] = [];
+
+  // Reusable Hold visual pool (no per-note geometry/material allocation on loadChart)
+  private holdPool: HoldPoolSlot[] = [];
+
+  // InstancedMesh pools for Tap notes & Simultaneous connector bars
+  private goldTapInst: THREE.InstancedMesh;
+  private goldTopInst: THREE.InstancedMesh;
+  private specialTapInst: THREE.InstancedMesh;
+  private specialTopInst: THREE.InstancedMesh;
+  private specialTrailInst: THREE.InstancedMesh;
+  private simBarInst: THREE.InstancedMesh;
 
   // Shared beveled geometries & high-res procedural textures
   private beveledNoteGeo: THREE.ExtrudeGeometry;
   private topPlateGeo: THREE.PlaneGeometry;
   private arrowTrailGeo: THREE.PlaneGeometry;
+  private holdRibbonGeo: THREE.PlaneGeometry;
   private releaseRingGeo: THREE.RingGeometry;
   private orbGeo: THREE.SphereGeometry;
   private simBarGeo: THREE.BoxGeometry;
@@ -81,24 +98,47 @@ export class NoteRenderer3D {
   private goldRibbonTex: THREE.CanvasTexture;
   private pinkRibbonTex: THREE.CanvasTexture;
 
-  // Crisp non-blooming idle materials (emissive well below bloom threshold 1.22)
-  private goldTapMat: THREE.MeshStandardMaterial;
+  // Crisp Phong specular materials (sharp 3D bevel highlights without expensive PBR/IBL overhead)
+  private goldTapMat: THREE.MeshPhongMaterial;
   private goldTopMat: THREE.MeshBasicMaterial;
 
-  private specialCyanMat: THREE.MeshStandardMaterial;
+  private specialCyanMat: THREE.MeshPhongMaterial;
   private specialArrowTopMat: THREE.MeshBasicMaterial;
   private specialArrowTrailMat: THREE.MeshBasicMaterial;
 
-  private holdTailMat: THREE.MeshStandardMaterial;
-  private slideCapMat: THREE.MeshStandardMaterial;
+  private holdTailMat: THREE.MeshPhongMaterial;
+  private slideCapMat: THREE.MeshPhongMaterial;
   private pinkTopMat: THREE.MeshBasicMaterial;
   private orbMat: THREE.MeshBasicMaterial;
   private simBarMat: THREE.MeshBasicMaterial;
 
+  // Shared state materials for Hold & Slide ribbons (zero needsUpdate shader recompiles!)
+  private holdIdleMat: THREE.MeshBasicMaterial;
+  private holdActiveMat: THREE.MeshBasicMaterial;
+  private holdMissedMat: THREE.MeshBasicMaterial;
+  private releaseRingMat: THREE.MeshBasicMaterial;
+
+  private slideIdleMat: THREE.MeshBasicMaterial;
+  private slideActiveMat: THREE.MeshBasicMaterial;
+  private slideMissedMat: THREE.MeshBasicMaterial;
+
   private noteTopY: number;
+  private noteScale = 1.0;
   private unitsPerMs = 0.045;
   private visibleAheadZ = -118;
   private cullBehindZ = 2.2;
+
+  // Monotonic sliding-window cursors & frame scratch helpers (zero GC)
+  private scanCursor = 0;
+  private simCursor = 0;
+  private lastSongTimeMs = -Infinity;
+  private activeGlow = false;
+
+  private tmpMatrix = new THREE.Matrix4();
+  private tmpPos = new THREE.Vector3();
+  private tmpScale = new THREE.Vector3();
+  private identityQuat = new THREE.Quaternion();
+  private flatPlaneQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
 
   constructor(maxAnisotropy = 4) {
     const { width: noteW, depth: noteD, height: noteH } = NOTE_DIMENSIONS;
@@ -107,8 +147,9 @@ export class NoteRenderer3D {
     this.beveledNoteGeo = this.createBeveledNoteGeometry(noteW, noteD, noteH);
     this.topPlateGeo = new THREE.PlaneGeometry(noteW * 0.86, noteD * 0.7);
     this.arrowTrailGeo = new THREE.PlaneGeometry(noteW * 0.66, 1.35);
-    this.releaseRingGeo = new THREE.RingGeometry(0.52, 0.72, 32);
-    this.orbGeo = new THREE.SphereGeometry(0.38, 20, 14);
+    this.holdRibbonGeo = new THREE.PlaneGeometry(NOTE_DIMENSIONS.holdRibbonWidth, 1);
+    this.releaseRingGeo = new THREE.RingGeometry(0.52, 0.72, 28);
+    this.orbGeo = new THREE.SphereGeometry(0.38, 16, 12);
     this.simBarGeo = new THREE.BoxGeometry(1, 0.085, 0.16);
 
     const arrowIconTex = this.createChevronArrowTexture(maxAnisotropy);
@@ -117,12 +158,12 @@ export class NoteRenderer3D {
     this.pinkRibbonTex = this.createRibbonTexture('#f45b9e', '#ffe0f0', maxAnisotropy);
 
     // 1. Tap Note — Solid, crisp golden beveled bar (non-blooming idle)
-    this.goldTapMat = new THREE.MeshStandardMaterial({
+    this.goldTapMat = new THREE.MeshPhongMaterial({
       color: '#f7c948',
       emissive: new THREE.Color('#b4690e'),
-      emissiveIntensity: 0.26,
-      roughness: 0.34,
-      metalness: 0.18,
+      emissiveIntensity: 0.34,
+      specular: new THREE.Color('#fff5cc'),
+      shininess: 52,
     });
     this.goldTopMat = new THREE.MeshBasicMaterial({
       color: '#fff4c4',
@@ -131,12 +172,12 @@ export class NoteRenderer3D {
     });
 
     // 2. Flick / Special Note — Crisp Electric Cyan + High-Res Directional Chevron Icon
-    this.specialCyanMat = new THREE.MeshStandardMaterial({
+    this.specialCyanMat = new THREE.MeshPhongMaterial({
       color: '#22d3ee',
       emissive: new THREE.Color('#0284c7'),
-      emissiveIntensity: 0.3,
-      roughness: 0.32,
-      metalness: 0.18,
+      emissiveIntensity: 0.38,
+      specular: new THREE.Color('#e0fbff'),
+      shininess: 58,
     });
     this.specialArrowTopMat = new THREE.MeshBasicMaterial({
       map: arrowIconTex,
@@ -153,27 +194,26 @@ export class NoteRenderer3D {
       depthWrite: false,
     });
 
-    // 3. Hold Release Cap & Slide Pink Caps (crisp & solid idle)
-    this.holdTailMat = new THREE.MeshStandardMaterial({
+    // 3. Hold Release Cap & Slide Pink Caps
+    this.holdTailMat = new THREE.MeshPhongMaterial({
       color: '#fde070',
       emissive: new THREE.Color('#b45309'),
-      emissiveIntensity: 0.26,
-      roughness: 0.34,
-      metalness: 0.16,
+      emissiveIntensity: 0.34,
+      specular: new THREE.Color('#fff8d6'),
+      shininess: 48,
     });
-    this.slideCapMat = new THREE.MeshStandardMaterial({
+    this.slideCapMat = new THREE.MeshPhongMaterial({
       color: '#f45b9e',
       emissive: new THREE.Color('#be185d'),
-      emissiveIntensity: 0.28,
-      roughness: 0.34,
-      metalness: 0.16,
+      emissiveIntensity: 0.36,
+      specular: new THREE.Color('#ffe0f2'),
+      shininess: 52,
     });
     this.pinkTopMat = new THREE.MeshBasicMaterial({
       color: '#ffe4f2',
       transparent: true,
       opacity: 0.9,
     });
-    // Interaction-only HDR guide orb (only visible while actively sliding)
     this.orbMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#ff8ec7').lerp(new THREE.Color('#ffffff'), 0.45).multiplyScalar(1.65),
     });
@@ -182,135 +222,209 @@ export class NoteRenderer3D {
       transparent: true,
       opacity: 0.88,
     });
+
+    // 4. Shared Hold & Slide state materials (swap material reference directly -> 0 shader recompiles)
+    this.holdIdleMat = new THREE.MeshBasicMaterial({
+      map: this.goldRibbonTex,
+      color: '#f5c542',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    });
+    this.holdActiveMat = new THREE.MeshBasicMaterial({
+      map: this.goldRibbonTex,
+      color: new THREE.Color('#fff099').multiplyScalar(1.65),
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.holdMissedMat = new THREE.MeshBasicMaterial({
+      map: this.goldRibbonTex,
+      color: '#64748b',
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    });
+    this.releaseRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#ffe87a').multiplyScalar(1.6),
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.slideIdleMat = new THREE.MeshBasicMaterial({
+      map: this.pinkRibbonTex,
+      color: '#f45b9e',
+      transparent: true,
+      opacity: 0.76,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    });
+    this.slideActiveMat = new THREE.MeshBasicMaterial({
+      map: this.pinkRibbonTex,
+      color: new THREE.Color('#ff99cc').multiplyScalar(1.65),
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.slideMissedMat = new THREE.MeshBasicMaterial({
+      map: this.pinkRibbonTex,
+      color: '#64748b',
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    });
+
+    // 5. InstancedMesh Pools for Tap Notes & Simultaneous Bars
+    const makeInst = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      cap: number
+    ): THREE.InstancedMesh => {
+      const m = new THREE.InstancedMesh(geo, mat, cap);
+      m.frustumCulled = false;
+      m.count = 0;
+      m.visible = false;
+      this.group.add(m);
+      return m;
+    };
+
+    this.goldTapInst = makeInst(this.beveledNoteGeo, this.goldTapMat, TAP_INST_CAPACITY);
+    this.goldTopInst = makeInst(this.topPlateGeo, this.goldTopMat, TAP_INST_CAPACITY);
+    this.specialTapInst = makeInst(this.beveledNoteGeo, this.specialCyanMat, TAP_INST_CAPACITY);
+    this.specialTopInst = makeInst(this.topPlateGeo, this.specialArrowTopMat, TAP_INST_CAPACITY);
+    this.specialTrailInst = makeInst(
+      this.arrowTrailGeo,
+      this.specialArrowTrailMat,
+      TAP_INST_CAPACITY
+    );
+    this.simBarInst = makeInst(this.simBarGeo, this.simBarMat, SIM_INST_CAPACITY);
+
+    // 6. Pre-allocate Hold visual pool (24 concurrent visible holds)
+    for (let i = 0; i < HOLD_POOL_SIZE; i++) {
+      const g = new THREE.Group();
+
+      const head = new THREE.Mesh(this.beveledNoteGeo, this.goldTapMat);
+      const headTop = new THREE.Mesh(this.topPlateGeo, this.goldTopMat);
+      headTop.rotation.x = -Math.PI / 2;
+      headTop.position.y = this.noteTopY;
+      head.add(headTop);
+
+      const body = new THREE.Mesh(this.holdRibbonGeo, this.holdIdleMat);
+      body.rotation.x = -Math.PI / 2;
+      body.position.y = 0.065;
+
+      const tailCap = new THREE.Mesh(this.beveledNoteGeo, this.holdTailMat);
+      const tailTop = new THREE.Mesh(this.topPlateGeo, this.goldTopMat);
+      tailTop.rotation.x = -Math.PI / 2;
+      tailTop.position.y = this.noteTopY;
+      tailCap.add(tailTop);
+
+      const releaseRing = new THREE.Mesh(this.releaseRingGeo, this.releaseRingMat);
+      releaseRing.rotation.x = -Math.PI / 2;
+      releaseRing.position.y = 0.18;
+      releaseRing.visible = false;
+
+      g.add(body, head, tailCap, releaseRing);
+      g.visible = false;
+      this.group.add(g);
+      this.holdPool.push({ group: g, head, body, tailCap, releaseRing });
+    }
   }
 
   /**
-   * Note speed 1..12 maps cleanly to world units per millisecond.
+   * Note speed 2..12 maps cleanly to world units per millisecond.
    */
   setNoteSpeed(speed: number): void {
     this.unitsPerMs = 0.014 + speed * 0.0046;
   }
 
+  /**
+   * Scales 3D note visual size (0.85 .. 1.15) cleanly without changing lane spacing.
+   */
+  setNoteScale(scale: number): void {
+    this.noteScale = Math.max(0.85, Math.min(1.15, scale));
+  }
+
+  /**
+   * Returns true if any active Hold or Slide ribbon is currently emitting HDR energy glow.
+   */
+  hasActiveGlow(): boolean {
+    return this.activeGlow;
+  }
+
   clear(): void {
-    for (const v of this.tapMap.values()) this.group.remove(v.group);
-    for (const v of this.holdMap.values()) {
-      v.body.geometry.dispose();
-      v.bodyMat.dispose();
-      v.releaseRingMat.dispose();
-      this.group.remove(v.group);
-    }
-    for (const v of this.slideMap.values()) {
+    for (const v of this.slideList) {
       v.ribbon.geometry.dispose();
-      v.ribbonMat.dispose();
       this.group.remove(v.group);
     }
-    for (const sb of this.simBars) {
-      this.group.remove(sb.mesh);
-    }
-    this.tapMap.clear();
-    this.holdMap.clear();
     this.slideMap.clear();
+    this.slideList = [];
+
+    for (const h of this.holdPool) {
+      h.group.visible = false;
+    }
+
+    this.goldTapInst.count = 0;
+    this.goldTapInst.visible = false;
+    this.goldTopInst.count = 0;
+    this.goldTopInst.visible = false;
+    this.specialTapInst.count = 0;
+    this.specialTapInst.visible = false;
+    this.specialTopInst.count = 0;
+    this.specialTopInst.visible = false;
+    this.specialTrailInst.count = 0;
+    this.specialTrailInst.visible = false;
+    this.simBarInst.count = 0;
+    this.simBarInst.visible = false;
+
+    this.preparedNotes = [];
     this.simBars = [];
-    this.notes = [];
+    this.scanCursor = 0;
+    this.simCursor = 0;
+    this.lastSongTimeMs = -Infinity;
+    this.activeGlow = false;
   }
 
   loadChart(notes: ChartNote[]): void {
     this.clear();
-    this.notes = [...notes].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
-    const simIds = findSimultaneousNoteIds(this.notes);
+    const sorted = [...notes].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+    const simIds = findSimultaneousNoteIds(sorted);
 
-    // 1. Build wide 3D beveled meshes for each note
-    for (let i = 0; i < this.notes.length; i++) {
-      const n = this.notes[i];
+    // 1. Prepare flat note records & build curved slide geometries
+    for (let i = 0; i < sorted.length; i++) {
+      const n = sorted[i];
       const visualKind = resolveNoteVisualKind(n, simIds.has(n.id), i);
+      const endTimeMs =
+        n.type === 'hold'
+          ? n.endTimeMs ?? n.timeMs + 400
+          : n.type === 'slide'
+          ? n.points && n.points.length >= 2
+            ? n.points[n.points.length - 1].timeMs
+            : n.endTimeMs ?? n.timeMs + 500
+          : n.timeMs;
 
-      if (n.type === 'tap') {
-        const g = new THREE.Group();
-        const isSpecial = visualKind === 'special';
+      this.preparedNotes.push({
+        note: n,
+        visualKind,
+        endTimeMs,
+        x: laneToX(n.lane),
+      });
 
-        const body = new THREE.Mesh(
-          this.beveledNoteGeo,
-          isSpecial ? this.specialCyanMat : this.goldTapMat
-        );
-        g.add(body);
-
-        const topPlate = new THREE.Mesh(
-          this.topPlateGeo,
-          isSpecial ? this.specialArrowTopMat : this.goldTopMat
-        );
-        topPlate.rotation.x = -Math.PI / 2;
-        topPlate.position.y = this.noteTopY;
-        g.add(topPlate);
-
-        // Special/Flick notes carry a clean directional chevron wake behind them
-        if (isSpecial) {
-          const trail = new THREE.Mesh(this.arrowTrailGeo, this.specialArrowTrailMat);
-          trail.rotation.x = -Math.PI / 2;
-          trail.position.set(0, 0.025, -1.05);
-          g.add(trail);
-        }
-
-        g.position.set(laneToX(n.lane), 0.045, -999);
-        g.visible = false;
-        this.group.add(g);
-        this.tapMap.set(n.id, { group: g });
-      } else if (n.type === 'hold') {
-        const g = new THREE.Group();
-
-        const head = new THREE.Mesh(this.beveledNoteGeo, this.goldTapMat);
-        const headTop = new THREE.Mesh(this.topPlateGeo, this.goldTopMat);
-        headTop.rotation.x = -Math.PI / 2;
-        headTop.position.y = this.noteTopY;
-        head.add(headTop);
-
-        // Clean wide Gold Ribbon (NormalBlending idle; switches to HDR Additive glow while actively held)
-        const bodyGeo = new THREE.PlaneGeometry(NOTE_DIMENSIONS.holdRibbonWidth, 1);
-        const bodyMat = new THREE.MeshBasicMaterial({
-          map: this.goldRibbonTex,
-          color: '#f5c542',
-          transparent: true,
-          opacity: 0.72,
-          side: THREE.DoubleSide,
-          blending: THREE.NormalBlending,
-          depthWrite: false,
-        });
-        const body = new THREE.Mesh(bodyGeo, bodyMat);
-        body.rotation.x = -Math.PI / 2;
-        body.position.y = 0.065;
-
-        const tailCap = new THREE.Mesh(this.beveledNoteGeo, this.holdTailMat);
-        const tailTop = new THREE.Mesh(this.topPlateGeo, this.goldTopMat);
-        tailTop.rotation.x = -Math.PI / 2;
-        tailTop.position.y = this.noteTopY;
-        tailCap.add(tailTop);
-
-        // Interaction-only HDR shrinking precision ring around the Release Cap
-        const releaseRingMat = new THREE.MeshBasicMaterial({
-          color: new THREE.Color('#ffe87a').multiplyScalar(1.6),
-          transparent: true,
-          opacity: 0.92,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const releaseRing = new THREE.Mesh(this.releaseRingGeo, releaseRingMat);
-        releaseRing.rotation.x = -Math.PI / 2;
-        releaseRing.position.y = 0.18;
-
-        g.add(body, head, tailCap, releaseRing);
-        g.visible = false;
-        this.group.add(g);
-        this.holdMap.set(n.id, {
-          group: g,
-          head,
-          body,
-          bodyMat,
-          tailCap,
-          releaseRing,
-          releaseRingMat,
-          isAdditive: false,
-        });
-      } else if (n.type === 'slide') {
+      if (n.type === 'slide') {
         const pts =
           n.points && n.points.length >= 2
             ? n.points
@@ -320,18 +434,8 @@ export class NoteRenderer3D {
               ];
 
         const g = new THREE.Group();
-        // Clean wide Pink Ribbon (NormalBlending idle; switches to HDR Additive glow while actively gliding)
-        const ribbonMat = new THREE.MeshBasicMaterial({
-          map: this.pinkRibbonTex,
-          color: '#f45b9e',
-          transparent: true,
-          opacity: 0.76,
-          side: THREE.DoubleSide,
-          blending: THREE.NormalBlending,
-          depthWrite: false,
-        });
         const ribbonGeo = this.buildSlideRibbonGeometry(pts, n.timeMs);
-        const ribbon = new THREE.Mesh(ribbonGeo, ribbonMat);
+        const ribbon = new THREE.Mesh(ribbonGeo, this.slideIdleMat);
         ribbon.position.y = 0.072;
 
         const head = new THREE.Mesh(this.beveledNoteGeo, this.slideCapMat);
@@ -360,22 +464,25 @@ export class NoteRenderer3D {
         g.add(ribbon, head, tail, guideOrb);
         g.visible = false;
         this.group.add(g);
-        this.slideMap.set(n.id, {
+
+        const vis: SlideVisual = {
           group: g,
           ribbon,
-          ribbonMat,
           head,
           tail,
           guideOrb,
           points: pts,
-          isAdditive: false,
-        });
+          note: n,
+        };
+        this.slideMap.set(n.id, vis);
+        this.slideList.push(vis);
       }
     }
 
     // 2. Simultaneous Horizontal Connector Bars (|tA - tB| <= 1.5ms)
     const groups: ChartNote[][] = [];
-    for (const n of this.notes) {
+    for (let i = 0; i < sorted.length; i++) {
+      const n = sorted[i];
       const last = groups[groups.length - 1];
       if (last && Math.abs(last[0].timeMs - n.timeMs) <= 1.5) {
         last.push(n);
@@ -384,187 +491,217 @@ export class NoteRenderer3D {
       }
     }
 
-    for (const grp of groups) {
+    for (let i = 0; i < groups.length; i++) {
+      const grp = groups[i];
       if (grp.length < 2) continue;
-      const lanes = grp.map((n) => n.lane);
-      const minLane = Math.min(...lanes);
-      const maxLane = Math.max(...lanes);
+      let minLane = 3;
+      let maxLane = 0;
+      for (let j = 0; j < grp.length; j++) {
+        if (grp[j].lane < minLane) minLane = grp[j].lane;
+        if (grp[j].lane > maxLane) maxLane = grp[j].lane;
+      }
       if (minLane === maxLane) continue;
 
       const xA = laneToX(minLane) - NOTE_DIMENSIONS.width * 0.5;
       const xB = laneToX(maxLane) + NOTE_DIMENSIONS.width * 0.5;
-      const span = xB - xA;
-
-      const bar = new THREE.Mesh(this.simBarGeo, this.simBarMat);
-      bar.scale.set(span, 1, 1);
-      bar.position.set((xA + xB) * 0.5, 0.145, -999);
-      bar.visible = false;
-      this.group.add(bar);
-
       this.simBars.push({
         timeMs: grp[0].timeMs,
-        minLane,
-        maxLane,
+        centerX: (xA + xB) * 0.5,
+        span: xB - xA,
         noteIds: grp.map((n) => n.id),
-        mesh: bar,
       });
     }
   }
 
   refreshSpeed(speed: number): void {
     this.setNoteSpeed(speed);
-    for (const [id, vis] of this.slideMap.entries()) {
-      const note = this.notes.find((n) => n.id === id);
-      if (!note) continue;
+    for (let i = 0; i < this.slideList.length; i++) {
+      const vis = this.slideList[i];
       vis.ribbon.geometry.dispose();
-      vis.ribbon.geometry = this.buildSlideRibbonGeometry(vis.points, note.timeMs);
+      vis.ribbon.geometry = this.buildSlideRibbonGeometry(vis.points, vis.note.timeMs);
       const lastPt = vis.points[vis.points.length - 1];
       vis.tail.position.set(
         laneToX(lastPt.lane),
         0.045,
-        -(lastPt.timeMs - note.timeMs) * this.unitsPerMs
+        -(lastPt.timeMs - vis.note.timeMs) * this.unitsPerMs
       );
     }
   }
 
   update(songTimeMs: number, states: Map<string, NoteVisualState>): void {
-    for (const n of this.notes) {
+    // Reset monotonic cursors if time jumped backwards (restart / seek)
+    if (songTimeMs < this.lastSongTimeMs - 50) {
+      this.scanCursor = 0;
+      this.simCursor = 0;
+    }
+    this.lastSongTimeMs = songTimeMs;
+
+    const upms = this.unitsPerMs;
+    const aheadMs = Math.abs(this.visibleAheadZ) / upms;
+    const behindMs = this.cullBehindZ / upms;
+    const ns = this.noteScale;
+
+    let goldCount = 0;
+    let specialCount = 0;
+    let holdUsed = 0;
+    let anyActiveGlow = false;
+
+    // Hide all slide visuals first (only visible slides are enabled in the O(visible) loop)
+    for (let i = 0; i < this.slideList.length; i++) {
+      this.slideList[i].group.visible = false;
+    }
+
+    // Advance scanCursor past notes whose tail is completely behind the camera or already done
+    const list = this.preparedNotes;
+    const len = list.length;
+    while (this.scanCursor < len) {
+      const entry = list[this.scanCursor];
+      const st = states.get(entry.note.id);
+      if (st?.status === 'done' || songTimeMs - entry.endTimeMs > behindMs) {
+        this.scanCursor++;
+      } else {
+        break;
+      }
+    }
+
+    // Iterate strictly over notes in the visible time window!
+    for (let i = this.scanCursor; i < len; i++) {
+      const entry = list[i];
+      const n = entry.note;
+
+      // Because preparedNotes is sorted by timeMs, once start time exceeds horizon we can stop!
+      if (n.timeMs - songTimeMs > aheadMs) {
+        break;
+      }
+
       const st = states.get(n.id);
       const status = st?.status ?? 'pending';
+      if (status === 'done') continue;
 
       if (n.type === 'tap') {
-        const vis = this.tapMap.get(n.id);
-        if (!vis) continue;
-        if (status === 'done') {
-          vis.group.visible = false;
-          continue;
-        }
-        const z = PERFECT_LINE_Z - (n.timeMs - songTimeMs) * this.unitsPerMs;
-        if (z < this.visibleAheadZ || z > this.cullBehindZ) {
-          vis.group.visible = false;
-          continue;
-        }
-        vis.group.visible = true;
-        vis.group.position.z = z;
-        if (z > 0.65) {
-          const s = Math.max(0.04, 1 - (z - 0.65) / (this.cullBehindZ - 0.65));
-          vis.group.scale.set(s, s, s);
+        const z = PERFECT_LINE_Z - (n.timeMs - songTimeMs) * upms;
+        if (z < this.visibleAheadZ || z > this.cullBehindZ) continue;
+
+        const shrink =
+          z > 0.65 ? Math.max(0.04, 1 - (z - 0.65) / (this.cullBehindZ - 0.65)) : 1.0;
+        const sc = shrink * ns;
+        const x = entry.x;
+
+        if (entry.visualKind === 'special') {
+          if (specialCount < TAP_INST_CAPACITY) {
+            this.tmpPos.set(x, 0.045, z);
+            this.tmpScale.set(sc, sc, sc);
+            this.tmpMatrix.compose(this.tmpPos, this.identityQuat, this.tmpScale);
+            this.specialTapInst.setMatrixAt(specialCount, this.tmpMatrix);
+
+            this.tmpPos.set(x, 0.045 + this.noteTopY * sc, z);
+            this.tmpScale.set(sc, sc, 1);
+            this.tmpMatrix.compose(this.tmpPos, this.flatPlaneQuat, this.tmpScale);
+            this.specialTopInst.setMatrixAt(specialCount, this.tmpMatrix);
+
+            this.tmpPos.set(x, 0.045 + 0.025 * sc, z - 1.05 * sc);
+            this.tmpMatrix.compose(this.tmpPos, this.flatPlaneQuat, this.tmpScale);
+            this.specialTrailInst.setMatrixAt(specialCount, this.tmpMatrix);
+
+            specialCount++;
+          }
         } else {
-          vis.group.scale.set(1, 1, 1);
+          if (goldCount < TAP_INST_CAPACITY) {
+            this.tmpPos.set(x, 0.045, z);
+            this.tmpScale.set(sc, sc, sc);
+            this.tmpMatrix.compose(this.tmpPos, this.identityQuat, this.tmpScale);
+            this.goldTapInst.setMatrixAt(goldCount, this.tmpMatrix);
+
+            this.tmpPos.set(x, 0.045 + this.noteTopY * sc, z);
+            this.tmpScale.set(sc, sc, 1);
+            this.tmpMatrix.compose(this.tmpPos, this.flatPlaneQuat, this.tmpScale);
+            this.goldTopInst.setMatrixAt(goldCount, this.tmpMatrix);
+
+            goldCount++;
+          }
         }
       } else if (n.type === 'hold') {
-        const vis = this.holdMap.get(n.id);
-        if (!vis) continue;
-        if (status === 'done') {
-          vis.group.visible = false;
-          continue;
-        }
-        const endMs = n.endTimeMs ?? n.timeMs + 400;
-        const headZRaw = PERFECT_LINE_Z - (n.timeMs - songTimeMs) * this.unitsPerMs;
-        const tailZ = PERFECT_LINE_Z - (endMs - songTimeMs) * this.unitsPerMs;
+        const headZRaw = PERFECT_LINE_Z - (n.timeMs - songTimeMs) * upms;
+        const tailZ = PERFECT_LINE_Z - (entry.endTimeMs - songTimeMs) * upms;
+        if (tailZ > this.cullBehindZ || headZRaw < this.visibleAheadZ) continue;
+        if (holdUsed >= HOLD_POOL_SIZE) continue;
 
-        if (tailZ > this.cullBehindZ || headZRaw < this.visibleAheadZ) {
-          vis.group.visible = false;
-          continue;
-        }
+        const slot = this.holdPool[holdUsed++];
+        slot.group.visible = true;
 
-        vis.group.visible = true;
-        const x = laneToX(n.lane);
+        const x = entry.x;
         const headZ =
           status === 'active'
             ? Math.max(tailZ, Math.min(PERFECT_LINE_Z, headZRaw))
             : headZRaw;
         const bodyLen = Math.max(0.05, headZ - tailZ);
 
-        vis.head.position.set(x, 0.045, headZ);
-        vis.head.visible = status !== 'active';
+        slot.head.position.set(x, 0.045, headZ);
+        slot.head.scale.setScalar(ns);
+        slot.head.visible = status !== 'active';
 
-        vis.body.position.set(x, 0.065, (headZ + tailZ) * 0.5);
-        vis.body.scale.set(1, bodyLen, 1);
+        slot.body.position.set(x, 0.065, (headZ + tailZ) * 0.5);
+        slot.body.scale.set(ns, bodyLen, 1);
+
         if (status === 'active') {
-          if (!vis.isAdditive) {
-            vis.bodyMat.blending = THREE.AdditiveBlending;
-            vis.bodyMat.needsUpdate = true;
-            vis.isAdditive = true;
+          anyActiveGlow = true;
+          if (slot.body.material !== this.holdActiveMat) {
+            slot.body.material = this.holdActiveMat;
           }
-          // Vibrant HDR gold energy ONLY while actively held
-          vis.bodyMat.color.set('#fff099').multiplyScalar(1.65);
-          vis.bodyMat.opacity = 0.96;
+        } else if (status === 'missed') {
+          if (slot.body.material !== this.holdMissedMat) {
+            slot.body.material = this.holdMissedMat;
+          }
         } else {
-          if (vis.isAdditive) {
-            vis.bodyMat.blending = THREE.NormalBlending;
-            vis.bodyMat.needsUpdate = true;
-            vis.isAdditive = false;
-          }
-          if (status === 'missed') {
-            vis.bodyMat.color.set('#64748b');
-            vis.bodyMat.opacity = 0.32;
-          } else {
-            vis.bodyMat.color.set('#f5c542');
-            vis.bodyMat.opacity = 0.72;
+          if (slot.body.material !== this.holdIdleMat) {
+            slot.body.material = this.holdIdleMat;
           }
         }
 
-        vis.tailCap.position.set(x, 0.045, tailZ);
-        vis.releaseRing.position.set(x, 0.18, tailZ);
+        slot.tailCap.position.set(x, 0.045, tailZ);
+        slot.tailCap.scale.setScalar(ns);
 
-        const msToRelease = endMs - songTimeMs;
+        const msToRelease = entry.endTimeMs - songTimeMs;
         if (status === 'active' && msToRelease < 450 && msToRelease > -180) {
-          vis.releaseRing.visible = true;
+          slot.releaseRing.position.set(x, 0.18, tailZ);
+          slot.releaseRing.visible = true;
           const t = Math.max(0, Math.min(1, msToRelease / 450));
-          vis.releaseRing.scale.setScalar(0.85 + t * 1.15);
-          vis.releaseRingMat.opacity = 0.96;
+          slot.releaseRing.scale.setScalar((0.85 + t * 1.15) * ns);
         } else {
-          vis.releaseRing.visible = false;
+          slot.releaseRing.visible = false;
         }
       } else if (n.type === 'slide') {
         const vis = this.slideMap.get(n.id);
         if (!vis) continue;
-        if (status === 'done') {
-          vis.group.visible = false;
-          continue;
-        }
-        const endMs = n.endTimeMs ?? n.timeMs + 500;
-        const headZ = PERFECT_LINE_Z - (n.timeMs - songTimeMs) * this.unitsPerMs;
-        const tailZ = PERFECT_LINE_Z - (endMs - songTimeMs) * this.unitsPerMs;
-
-        if (tailZ > this.cullBehindZ || headZ < this.visibleAheadZ) {
-          vis.group.visible = false;
-          continue;
-        }
+        const headZ = PERFECT_LINE_Z - (n.timeMs - songTimeMs) * upms;
+        const tailZ = PERFECT_LINE_Z - (entry.endTimeMs - songTimeMs) * upms;
+        if (tailZ > this.cullBehindZ || headZ < this.visibleAheadZ) continue;
 
         vis.group.visible = true;
         vis.group.position.z = headZ;
+        vis.head.scale.setScalar(ns);
+        vis.tail.scale.setScalar(ns);
         vis.head.visible = status !== 'active';
 
         if (status === 'active') {
-          if (!vis.isAdditive) {
-            vis.ribbonMat.blending = THREE.AdditiveBlending;
-            vis.ribbonMat.needsUpdate = true;
-            vis.isAdditive = true;
+          anyActiveGlow = true;
+          if (vis.ribbon.material !== this.slideActiveMat) {
+            vis.ribbon.material = this.slideActiveMat;
           }
-          // Vibrant HDR pink energy ONLY while actively gliding
-          vis.ribbonMat.color.set('#ff99cc').multiplyScalar(1.65);
-          vis.ribbonMat.opacity = 0.96;
+        } else if (status === 'missed') {
+          if (vis.ribbon.material !== this.slideMissedMat) {
+            vis.ribbon.material = this.slideMissedMat;
+          }
         } else {
-          if (vis.isAdditive) {
-            vis.ribbonMat.blending = THREE.NormalBlending;
-            vis.ribbonMat.needsUpdate = true;
-            vis.isAdditive = false;
-          }
-          if (status === 'missed') {
-            vis.ribbonMat.color.set('#64748b');
-            vis.ribbonMat.opacity = 0.32;
-          } else {
-            vis.ribbonMat.color.set('#f45b9e');
-            vis.ribbonMat.opacity = 0.76;
+          if (vis.ribbon.material !== this.slideIdleMat) {
+            vis.ribbon.material = this.slideIdleMat;
           }
         }
 
         if (status === 'active' && st?.currentGuideLane !== undefined) {
           vis.guideOrb.visible = true;
           vis.guideOrb.position.set(laneToX(st.currentGuideLane), 0.36, PERFECT_LINE_Z - headZ);
-          const orbPulse = 1.0 + Math.sin(songTimeMs * 0.024) * 0.16;
+          const orbPulse = (1.0 + Math.sin(songTimeMs * 0.024) * 0.16) * ns;
           vis.guideOrb.scale.setScalar(orbPulse);
         } else {
           vis.guideOrb.visible = false;
@@ -572,28 +709,74 @@ export class NoteRenderer3D {
       }
     }
 
-    // Update simultaneous horizontal connector bars
-    for (const sb of this.simBars) {
-      const anyVisible = sb.noteIds.some((id) => {
-        const st = states.get(id)?.status ?? 'pending';
-        return st === 'pending';
-      });
-      if (!anyVisible) {
-        sb.mesh.visible = false;
-        continue;
-      }
-      const z = PERFECT_LINE_Z - (sb.timeMs - songTimeMs) * this.unitsPerMs;
-      if (z < this.visibleAheadZ || z > this.cullBehindZ) {
-        sb.mesh.visible = false;
-        continue;
-      }
-      sb.mesh.visible = true;
-      sb.mesh.position.z = z;
+    // Hide unused Hold pool slots
+    for (let i = holdUsed; i < HOLD_POOL_SIZE; i++) {
+      this.holdPool[i].group.visible = false;
     }
+
+    // Commit tap InstancedMesh counts & GPU uploads (only when > 0)
+    this.goldTapInst.count = goldCount;
+    this.goldTapInst.visible = goldCount > 0;
+    this.goldTopInst.count = goldCount;
+    this.goldTopInst.visible = goldCount > 0;
+    if (goldCount > 0) {
+      this.goldTapInst.instanceMatrix.needsUpdate = true;
+      this.goldTopInst.instanceMatrix.needsUpdate = true;
+    }
+
+    this.specialTapInst.count = specialCount;
+    this.specialTapInst.visible = specialCount > 0;
+    this.specialTopInst.count = specialCount;
+    this.specialTopInst.visible = specialCount > 0;
+    this.specialTrailInst.count = specialCount;
+    this.specialTrailInst.visible = specialCount > 0;
+    if (specialCount > 0) {
+      this.specialTapInst.instanceMatrix.needsUpdate = true;
+      this.specialTopInst.instanceMatrix.needsUpdate = true;
+      this.specialTrailInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Update simultaneous horizontal connector bars via InstancedMesh + monotonic cursor
+    let simCount = 0;
+    const simLen = this.simBars.length;
+    while (this.simCursor < simLen && songTimeMs - this.simBars[this.simCursor].timeMs > behindMs) {
+      this.simCursor++;
+    }
+    for (let i = this.simCursor; i < simLen; i++) {
+      const sb = this.simBars[i];
+      if (sb.timeMs - songTimeMs > aheadMs) break;
+
+      let anyPending = false;
+      for (let j = 0; j < sb.noteIds.length; j++) {
+        const st = states.get(sb.noteIds[j])?.status ?? 'pending';
+        if (st === 'pending') {
+          anyPending = true;
+          break;
+        }
+      }
+      if (!anyPending) continue;
+
+      const z = PERFECT_LINE_Z - (sb.timeMs - songTimeMs) * upms;
+      if (z < this.visibleAheadZ || z > this.cullBehindZ) continue;
+      if (simCount < SIM_INST_CAPACITY) {
+        this.tmpPos.set(sb.centerX, 0.145 * ns, z);
+        this.tmpScale.set(sb.span, ns, ns);
+        this.tmpMatrix.compose(this.tmpPos, this.identityQuat, this.tmpScale);
+        this.simBarInst.setMatrixAt(simCount++, this.tmpMatrix);
+      }
+    }
+    this.simBarInst.count = simCount;
+    this.simBarInst.visible = simCount > 0;
+    if (simCount > 0) {
+      this.simBarInst.instanceMatrix.needsUpdate = true;
+    }
+
+    this.activeGlow = anyActiveGlow;
   }
 
   /**
    * Creates a wide, bold, smoothly beveled rounded-rectangle 3D note geometry sitting flush at y = 0..h.
+   * Optimized tessellation (bevelSegments: 2, curveSegments: 4) saves ~45% triangles with identical crisp bevels.
    */
   private createBeveledNoteGeometry(w: number, d: number, h: number): THREE.ExtrudeGeometry {
     const bevelSize = 0.055;
@@ -619,22 +802,18 @@ export class NoteRenderer3D {
       bevelEnabled: true,
       bevelThickness,
       bevelSize,
-      bevelSegments: 3,
-      curveSegments: 6,
+      bevelSegments: 2,
+      curveSegments: 4,
     });
-    // Rotate so extrusion lies upward along +Y and base sits cleanly at y = 0..h
     geo.rotateX(-Math.PI / 2);
     geo.translate(0, bevelThickness, 0);
     geo.computeVertexNormals();
     return geo;
   }
 
-  /**
-   * Generates a wide smooth curved 3D ribbon mesh with clean UVs for Slide notes.
-   */
   private buildSlideRibbonGeometry(points: SlidePoint[], startTimeMs: number): THREE.BufferGeometry {
     const halfWidth = NOTE_DIMENSIONS.slideRibbonHalfWidth;
-    const samplesPerSeg = 16;
+    const samplesPerSeg = 14;
     const vertices: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
@@ -680,9 +859,6 @@ export class NoteRenderer3D {
     return geo;
   }
 
-  /**
-   * High-resolution 512x256 double upward chevron icon (`^^`) for Special / Flick Cyan notes.
-   */
   private createChevronArrowTexture(maxAnisotropy: number): THREE.CanvasTexture {
     const c = document.createElement('canvas');
     c.width = 512;
@@ -715,9 +891,6 @@ export class NoteRenderer3D {
     return tex;
   }
 
-  /**
-   * Crisp directional arrow wake trailing behind Special / Flick Cyan notes.
-   */
   private createArrowTrailTexture(maxAnisotropy: number): THREE.CanvasTexture {
     const c = document.createElement('canvas');
     c.width = 256;
@@ -750,9 +923,6 @@ export class NoteRenderer3D {
     return tex;
   }
 
-  /**
-   * Crisp 256x64 ribbon texture with sharp high-contrast rails on left & right edges.
-   */
   private createRibbonTexture(
     coreColor: string,
     edgeColor: string,

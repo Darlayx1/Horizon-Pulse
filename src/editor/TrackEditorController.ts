@@ -103,12 +103,10 @@ export class TrackEditorController {
       this.analysis = analyzeAudioBuffer(buf);
       this.timeline?.setWaveform(this.analysis.waveform);
     }
-
-    this.startLoop();
   }
 
   destroy(): void {
-    if (this.rafId) cancelAnimationFrame(this.rafId);
+    this.stopLoop();
     this.audio.stop();
     this.unsubscribeStore?.();
     this.timeline?.destroy();
@@ -428,6 +426,7 @@ export class TrackEditorController {
   private togglePlay(): void {
     if (this.audio.isPlaying()) {
       const pausedAt = this.audio.pause();
+      this.stopLoop();
       this.timeline?.setPlayheadMs(pausedAt);
       if (this.playBtnEl) this.playBtnEl.textContent = '▶ Putar';
     } else {
@@ -436,6 +435,7 @@ export class TrackEditorController {
       this.lastPreviewNoteMs = startMs;
       this.audio.play(startMs, this.playbackRate);
       if (this.playBtnEl) this.playBtnEl.textContent = '❚❚ Jeda';
+      this.startLoop();
     }
   }
 
@@ -778,15 +778,27 @@ export class TrackEditorController {
     }
   }
 
+  private stopLoop(): void {
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+  }
+
   private startLoop(): void {
+    if (this.rafId) return;
     const tick = () => {
+      if (!this.audio.isPlaying()) {
+        this.rafId = 0;
+        return;
+      }
       this.rafId = requestAnimationFrame(tick);
-      if (!this.audio.isPlaying()) return;
 
       const curMs = this.audio.getCurrentTimeMs();
       const dur = Math.max(1000, this.store.getChart().durationMs);
       if (curMs >= dur) {
         this.audio.stop();
+        this.stopLoop();
         if (this.playBtnEl) this.playBtnEl.textContent = '▶ Putar';
         this.timeline?.setPlayheadMs(dur);
         this.timeline?.render();

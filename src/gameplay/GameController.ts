@@ -1,8 +1,8 @@
 import type { ChartData } from '../types/chart';
 import type { GameplayResult, JudgmentEvent, UserSettings } from '../types/gameplay';
 import type { AudioEngine } from '../audio/AudioEngine';
-import type { HorizonScene } from '../engine3d/HorizonScene';
-import { JudgmentEngine } from './JudgmentEngine';
+import type { HorizonScene, ScenePerfMetrics } from '../engine3d/HorizonScene';
+import { JudgmentEngine, mirrorChartData } from './JudgmentEngine';
 import { TouchInputController } from './TouchInputController';
 
 export interface GameplayCallbacks {
@@ -10,8 +10,10 @@ export interface GameplayCallbacks {
     stats: ReturnType<JudgmentEngine['getStats']>,
     songTimeMs: number,
     durationMs: number,
-    spectrumBars: Float32Array,
-    beatEnergy: number
+    spectrumBars: Float32Array | undefined,
+    beatEnergy: number,
+    dt: number,
+    perf: ScenePerfMetrics
   ) => void;
   onJudgment: (ev: JudgmentEvent) => void;
   onFinished: (result: GameplayResult) => void;
@@ -24,6 +26,7 @@ export class GameController {
   private settings: UserSettings;
   private cb: GameplayCallbacks;
 
+  private rawChart: ChartData | null = null;
   private chart: ChartData | null = null;
   private judgment: JudgmentEngine | null = null;
   private input: TouchInputController | null = null;
@@ -36,6 +39,7 @@ export class GameController {
   // Pre-allocated real-time audio spectrum buffer (zero GC per frame)
   private spectrumBars = new Float32Array(22);
   private sustainSparkAccum = 0;
+  private vizAccum = 0;
 
   constructor(
     scene: HorizonScene,
@@ -52,49 +56,68 @@ export class GameController {
   updateSettings(settings: UserSettings): void {
     this.settings = settings;
     this.scene.notes.refreshSpeed(settings.noteSpeed);
+    this.scene.notes.setNoteScale(settings.noteScale);
     this.scene.highway.setGlowIntensity(settings.laneGlowIntensity);
+    this.input?.setConfig(settings.touchMargin, settings.keyBindings);
+  }
+
+  refreshInputLayout(): void {
+    this.input?.refreshLayout();
   }
 
   start(chart: ChartData, touchSurface: HTMLElement, startFromMs = 0): void {
     this.stop();
-    this.chart = chart;
+    this.rawChart = chart;
+    const activeChart = this.settings.mirrorMode ? mirrorChartData(chart) : chart;
+    this.chart = activeChart;
     this.startFromMs = startFromMs;
     this.running = true;
     this.paused = false;
     this.finished = false;
     this.sustainSparkAccum = 0;
+    this.vizAccum = 0;
     this.spectrumBars.fill(0);
 
-    this.scene.applyBiome(chart.biome);
+    this.scene.applyBiome(activeChart.biome);
     this.scene.setMode('gameplay');
+    this.scene.setPaused(false);
     this.scene.setComboTier(0);
-    this.scene.setWorldSpeed(13 + (chart.bpm - 100) * 0.14);
+    this.scene.setWorldSpeed(13 + (activeChart.bpm - 100) * 0.14);
     this.scene.highway.setGlowIntensity(this.settings.laneGlowIntensity);
-    this.scene.loadChartNotes(chart.notes, this.settings.noteSpeed);
+    this.scene.notes.setNoteScale(this.settings.noteScale);
+    this.scene.loadChartNotes(activeChart.notes, this.settings.noteSpeed);
+    this.scene.warmupPostFX();
 
-    this.judgment = new JudgmentEngine(chart, startFromMs, (ev) => {
+    this.judgment = new JudgmentEngine(activeChart, startFromMs, (ev) => {
       this.handleJudgmentFeedback(ev);
     });
 
-    this.input = new TouchInputController(touchSurface, {
-      getHighwayBounds: () => this.scene.getHighwayScreenBounds(),
-      onDown: (pid, lane, laneFloat) => {
-        if (!this.running || this.paused || !this.judgment) return;
-        this.judgment.handlePointerDown(pid, lane, laneFloat, this.getEffectiveSongTimeMs());
+    this.input = new TouchInputController(
+      touchSurface,
+      {
+        getHighwayBounds: () => this.scene.getHighwayScreenBounds(),
+        onDown: (pid, lane, laneFloat) => {
+          if (!this.running || this.paused || !this.judgment) return;
+          this.judgment.handlePointerDown(pid, lane, laneFloat, this.getEffectiveSongTimeMs());
+        },
+        onMove: (pid, _lane, laneFloat) => {
+          if (!this.running || this.paused || !this.judgment) return;
+          this.judgment.handlePointerMove(pid, laneFloat, this.getEffectiveSongTimeMs());
+        },
+        onUp: (pid) => {
+          if (!this.running || this.paused || !this.judgment) return;
+          this.judgment.handlePointerUp(pid, this.getEffectiveSongTimeMs());
+        },
+        onLanePressVisual: (lane, pressed) => {
+          this.scene.setLanePressed(lane, pressed);
+        },
       },
-      onMove: (pid, _lane, laneFloat) => {
-        if (!this.running || this.paused || !this.judgment) return;
-        this.judgment.handlePointerMove(pid, laneFloat, this.getEffectiveSongTimeMs());
-      },
-      onUp: (pid) => {
-        if (!this.running || this.paused || !this.judgment) return;
-        this.judgment.handlePointerUp(pid, this.getEffectiveSongTimeMs());
-      },
-      onLanePressVisual: (lane, pressed) => {
-        this.scene.setLanePressed(lane, pressed);
-      },
-    });
+      this.settings.touchMargin,
+      this.settings.keyBindings
+    );
     this.input.attach();
+
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     // Start with a smooth 2.0s lead-in when starting from 0, or 1.4s lead-in from mid-song playtest
     const leadInStart = startFromMs <= 0 ? -2000 : Math.max(-1400, startFromMs - 1400);
@@ -111,6 +134,7 @@ export class GameController {
     this.paused = true;
     this.audio.pause();
     this.scene.highway.clearPressed();
+    this.scene.setPaused(true);
     this.cb.onPausedChange(true);
   }
 
@@ -118,22 +142,25 @@ export class GameController {
     if (!this.running || !this.paused || this.finished) return;
     this.paused = false;
     this.audio.resume();
+    this.scene.setPaused(false);
     this.cb.onPausedChange(false);
   }
 
   restart(touchSurface: HTMLElement): void {
-    if (!this.chart) return;
-    this.start(this.chart, touchSurface, this.startFromMs);
+    if (!this.rawChart) return;
+    this.start(this.rawChart, touchSurface, this.startFromMs);
   }
 
   stop(): void {
     this.running = false;
     this.paused = false;
     this.finished = false;
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.audio.stop();
     this.input?.detach();
     this.input = null;
     this.judgment = null;
+    this.scene.setPaused(false);
     this.scene.notes.clear();
     this.scene.highway.clearPressed();
     this.scene.setFrameHooks(null, () => 0);
@@ -142,6 +169,12 @@ export class GameController {
   isPaused(): boolean {
     return this.paused;
   }
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden && this.settings.autoPauseOnBlur && this.running && !this.paused && !this.finished) {
+      this.pause();
+    }
+  };
 
   private getEffectiveSongTimeMs(): number {
     const totalOffset = (this.chart?.offsetMs ?? 0) + this.settings.audioOffsetMs;
@@ -160,17 +193,26 @@ export class GameController {
     if (this.sustainSparkAccum >= 0.055) {
       this.sustainSparkAccum = 0;
       const sustains = this.judgment.getActiveSustainLanes();
-      for (const s of sustains) {
-        this.scene.emitSustainSpark(s.laneFloat, s.kind);
+      for (let i = 0; i < sustains.length; i++) {
+        this.scene.emitSustainSpark(sustains[i].laneFloat, sustains[i].kind);
       }
     }
 
-    // Update real-time FFT spectrum bars for HUD mini audio visualizer
-    this.audio.getSpectrumBars(this.spectrumBars);
+    // Throttle HUD audio visualizer sampling to ~30 Hz (skipped completely when hidden)
+    let spectrumForHud: Float32Array | undefined;
+    if (this.settings.showVisualizer) {
+      this.vizAccum += dt;
+      if (this.vizAccum >= 0.032) {
+        this.audio.getSpectrumBars(this.spectrumBars, this.vizAccum);
+        this.vizAccum = 0;
+        spectrumForHud = this.spectrumBars;
+      }
+    }
 
     const stats = this.judgment.getStats();
     const durationMs = Math.max(this.chart.durationMs, this.audio.getDurationMs());
-    this.cb.onHudUpdate(stats, songTimeMs, durationMs, this.spectrumBars, beatEnergy);
+    const perf = this.scene.getPerformanceMetrics();
+    this.cb.onHudUpdate(stats, songTimeMs, durationMs, spectrumForHud, beatEnergy, dt, perf);
 
     if (this.judgment.isFinished(songTimeMs, durationMs)) {
       this.finished = true;
@@ -186,11 +228,11 @@ export class GameController {
     // 1. Color-matched 3D 5-layer hit burst effect & particles
     this.scene.triggerHitBurst(ev.lane, ev.grade, ev.noteVisualKind);
 
-    // 2. Sync combo fever intensity into 3D rails, speed-streaks & dynamic bloom
+    // 2. Sync combo fever intensity into 3D rails & dynamic bloom
     const comboTier = ev.combo >= 100 ? 3 : ev.combo >= 50 ? 2 : ev.combo >= 25 ? 1 : 0;
     this.scene.setComboTier(comboTier);
 
-    // 3. Crisp grade-differentiated procedural hitsound (PERFECT / GREAT / BAD)
+    // 3. Crisp grade-differentiated pre-baked hitsound (PERFECT / GREAT / BAD)
     const soundKind =
       ev.phase === 'hold-release'
         ? 'release'

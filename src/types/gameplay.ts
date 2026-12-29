@@ -52,11 +52,23 @@ export interface GameplayResult extends GameplayStats {
   isNewBest: boolean;
 }
 
-export type GraphicsQuality = 'high' | 'balanced' | 'battery';
+export type GraphicsQuality = 'high' | 'balanced' | 'battery' | 'esports';
+
+export type TargetFpsOption = 'unlimited' | 144 | 120 | 90 | 60;
+
+export type FeatureOverride = 'auto' | 'on' | 'off';
+
+export type ParticleDensity = 'off' | 'low' | 'normal' | 'high';
+
+export type HitsoundPack = 'crystal' | 'arcade' | 'soft';
+
+export type TouchMarginMode = 'normal' | 'wide';
+
+export type KeyBindings4 = [string, string, string, string];
 
 export interface UserSettings {
   audioOffsetMs: number;
-  noteSpeed: number; // 1.0 .. 12.0 (default 6.5)
+  noteSpeed: number; // 2.0 .. 12.0 (default 6.5)
   musicVolume: number; // 0 .. 1
   sfxVolume: number; // 0 .. 1
   hitsoundEnabled: boolean;
@@ -64,6 +76,28 @@ export interface UserSettings {
   hapticsEnabled: boolean;
   graphicsQuality: GraphicsQuality;
   laneGlowIntensity: number; // 0.3 .. 1.2
+  // High-refresh & performance tuning
+  targetFps: TargetFpsOption;
+  resolutionScale: number; // 0.7 .. 1.0
+  shadowsMode: FeatureOverride;
+  bloomMode: FeatureOverride;
+  particleDensity: ParticleDensity;
+  backgroundDim: number; // 0 .. 0.6
+  reducedMotion: boolean;
+  // Gameplay & feel customization
+  noteScale: number; // 0.85 .. 1.15
+  cameraFovOffset: number; // -5 .. +5 degrees
+  mirrorMode: boolean;
+  showTimingMs: boolean;
+  autoPauseOnBlur: boolean;
+  // Audio & touch customization
+  hitsoundPack: HitsoundPack;
+  touchMargin: TouchMarginMode;
+  // HUD & controls
+  showFpsCounter: boolean;
+  showVisualizer: boolean;
+  showFeverAura: boolean;
+  keyBindings: KeyBindings4;
 }
 
 export const TIMING_WINDOWS = {

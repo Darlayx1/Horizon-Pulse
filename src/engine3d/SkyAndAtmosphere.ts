@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import type { BiomeConfig } from '../data/biomes';
+import type { GraphicsQuality, ParticleDensity } from '../types/gameplay';
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vWorldDir;
   void main() {
     vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldDir = normalize(wp.xyz);
+    vWorldDir = wp.xyz;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -16,6 +17,7 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 uMidColor;
   uniform vec3 uHorizonColor;
   uniform vec3 uSunDir;
+  uniform vec2 uSunAzimuth;
   uniform vec3 uSunGlowColor;
   uniform float uPulse;
   uniform float uTime;
@@ -32,29 +34,33 @@ const SKY_FRAG = /* glsl */ `
     col = mix(col, uTopColor, smoothstep(0.36, 0.84, h));
 
     // Directional Mie solar scattering + warm low-horizon atmospheric haze
-    vec3 sDir = normalize(uSunDir);
-    float sunDot = max(0.0, dot(dir, sDir));
-    float mieWide = pow(sunDot, 4.5) * 0.28;
+    float sunDot = max(0.0, dot(dir, uSunDir));
+    float sd2 = sunDot * sunDot;
+    float sd4 = sd2 * sd2;
+    float mieWide = sd4 * sqrt(sunDot) * 0.28;
     float mieCore = pow(sunDot, 42.0) * 0.36;
-    float sunAzimuth = max(
-      0.0,
-      dot(normalize(vec2(dir.x, dir.z)), normalize(vec2(sDir.x, sDir.z)))
-    );
+
+    vec2 dirAz = dir.xz * inversesqrt(max(0.0001, dot(dir.xz, dir.xz)));
+    float sunAzimuth = max(0.0, dot(dirAz, uSunAzimuth));
     float sunSideHorizon = pow(sunAzimuth, 2.8) * exp(-h * 6.2) * 0.22 * (1.0 - uNight * 0.72);
 
     // Subtle crepuscular sunbeam rays radiating through high-altitude haze (non-glaring)
-    vec3 toDir = dir - sDir;
-    float rayAngle = atan(toDir.y, toDir.x);
-    float rayPattern = 0.5 + 0.5 * sin(rayAngle * 7.0 + uTime * 0.06)
-                     * cos(rayAngle * 4.0 - uTime * 0.04);
-    float godRays = pow(sunDot, 3.2) * rayPattern * smoothstep(0.03, 0.28, h)
-                  * (1.0 - smoothstep(0.38, 0.75, h)) * 0.11 * (1.0 - uNight * 0.85);
+    float dayMask = 1.0 - uNight * 0.85;
+    float godRays = 0.0;
+    if (sunDot > 0.25 && dayMask > 0.05) {
+      vec3 toDir = dir - uSunDir;
+      float rayAngle = atan(toDir.y, toDir.x);
+      float rayPattern = 0.5 + 0.5 * sin(rayAngle * 7.0 + uTime * 0.06)
+                       * cos(rayAngle * 4.0 - uTime * 0.04);
+      godRays = pow(sunDot, 3.2) * rayPattern * smoothstep(0.03, 0.28, h)
+              * (1.0 - smoothstep(0.38, 0.75, h)) * 0.11 * dayMask;
+    }
 
     col += uSunGlowColor * (mieWide + sunSideHorizon + godRays);
     col += mix(uSunGlowColor, vec3(1.0, 0.96, 0.88), 0.6) * mieCore;
 
     // Soft high-altitude wispy cirrus streaks drifting gently with time
-    if (h > 0.04) {
+    if (h > 0.04 && h < 0.85) {
       vec2 uv = dir.xz / (h + 0.26);
       float w1 = sin(uv.x * 2.2 + uTime * 0.018) * cos(uv.y * 1.8 - uTime * 0.012);
       float w2 = sin(uv.x * 5.1 - uv.y * 3.4 + uTime * 0.022);
@@ -106,7 +112,7 @@ const FUJI_FRAG = /* glsl */ `
     float snowMask = smoothstep(snowLine - 0.035, snowLine + 0.03, vHeightNorm);
 
     // Directional sunset lighting across sunlit vs shadowed slopes
-    float ndl = dot(normalize(vNormalDir), normalize(uSunDir));
+    float ndl = dot(normalize(vNormalDir), uSunDir);
     float sunFactor = clamp(ndl * 0.62 + 0.45, 0.0, 1.0);
 
     vec3 rockLit = mix(uBaseColor * 0.62, mix(uBaseColor, uSunTint, 0.38), sunFactor);
@@ -122,11 +128,8 @@ const FUJI_FRAG = /* glsl */ `
   }
 `;
 
-interface CloudEntry {
-  sprite: THREE.Sprite;
-  speed: number;
-  baseY: number;
-}
+const CLOUD_COUNT = 20;
+const MAX_PETAL_CAPACITY = 210;
 
 export class SkyAndAtmosphere {
   readonly group = new THREE.Group();
@@ -134,8 +137,17 @@ export class SkyAndAtmosphere {
   private sunMesh: THREE.Mesh;
   private sunHalo: THREE.Sprite;
   private sunBeam: THREE.Sprite;
-  private clouds: CloudEntry[] = [];
-  private cloudMat: THREE.SpriteMaterial;
+
+  // Batched InstancedMesh volumetric clouds (1 Draw Call instead of 20 Sprites!)
+  private cloudMesh: THREE.InstancedMesh;
+  private cloudMat: THREE.MeshBasicMaterial;
+  private cloudX = new Float32Array(CLOUD_COUNT);
+  private cloudY = new Float32Array(CLOUD_COUNT);
+  private cloudZ = new Float32Array(CLOUD_COUNT);
+  private cloudSX = new Float32Array(CLOUD_COUNT);
+  private cloudSY = new Float32Array(CLOUD_COUNT);
+  private cloudSpeed = new Float32Array(CLOUD_COUNT);
+
   private stars: THREE.Points;
   private valleyMistMat: THREE.MeshBasicMaterial;
 
@@ -145,7 +157,8 @@ export class SkyAndAtmosphere {
   private rangeMidMat: THREE.MeshBasicMaterial;
 
   // Zero-GC InstancedMesh natural atmospheric particle pool (sakura petals, leaves, fireflies, sunlit dust)
-  private petalCount: number;
+  private maxPetalCount: number;
+  private activePetalCount: number;
   private petalMesh: THREE.InstancedMesh;
   private petalMat: THREE.MeshBasicMaterial;
   private px: Float32Array;
@@ -163,38 +176,47 @@ export class SkyAndAtmosphere {
   private pScale: Float32Array;
   private pPhase: Float32Array;
   private dummy = new THREE.Object3D();
+  private tmpColor = new THREE.Color();
+  private tmpVec3 = new THREE.Vector3();
 
   private currentBiome: BiomeConfig | null = null;
 
-  constructor(particleCount = 165, maxAnisotropy = 4) {
-    this.petalCount = Math.max(60, particleCount);
+  constructor(particleCount = 150, maxAnisotropy = 4) {
+    this.maxPetalCount = MAX_PETAL_CAPACITY;
+    this.activePetalCount = Math.max(0, Math.min(this.maxPetalCount, particleCount));
 
-    // 1. 4-Stop Atmospheric Sky Dome with Rayleigh + Mie + Crepuscular Rays
+    // 1. 4-Stop Atmospheric Sky Dome with Early-Z rejection (renderOrder = 50 -> rendered AFTER opaque world!)
+    const initSunDir = new THREE.Vector3(-0.3, 0.14, -0.94).normalize();
+    const initSunAz = new THREE.Vector2(initSunDir.x, initSunDir.z).normalize();
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT,
       fragmentShader: SKY_FRAG,
       side: THREE.BackSide,
       depthWrite: false,
+      depthTest: true,
       fog: false,
       uniforms: {
         uTopColor: { value: new THREE.Color('#4a619e') },
         uUpperColor: { value: new THREE.Color('#8f79b5') },
         uMidColor: { value: new THREE.Color('#e89cb7') },
         uHorizonColor: { value: new THREE.Color('#ffd29a') },
-        uSunDir: { value: new THREE.Vector3(-0.3, 0.14, -0.94).normalize() },
+        uSunDir: { value: initSunDir },
+        uSunAzimuth: { value: initSunAz },
         uSunGlowColor: { value: new THREE.Color('#ffad70') },
         uPulse: { value: 0 },
         uTime: { value: 0 },
         uNight: { value: 0 },
       },
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(245, 40, 24), this.skyMat);
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(245, 32, 20), this.skyMat);
+    skyDome.renderOrder = 50;
     this.group.add(skyDome);
 
     // 2. Low Golden Hour Sun + Controlled Atmospheric Halo & Soft Sunbeam
-    const sunGeo = new THREE.SphereGeometry(5.0, 24, 18);
+    const sunGeo = new THREE.SphereGeometry(5.0, 20, 14);
     const sunMat = new THREE.MeshBasicMaterial({ color: '#fff3d4', fog: false });
     this.sunMesh = new THREE.Mesh(sunGeo, sunMat);
+    this.sunMesh.renderOrder = 51;
     this.group.add(this.sunMesh);
 
     const haloTex = this.createRadialGlowTexture();
@@ -226,8 +248,8 @@ export class SkyAndAtmosphere {
     this.sunBeam.scale.set(130, 64, 1);
     this.group.add(this.sunBeam);
 
-    // 3. Starfield (visible in twilight/night biomes)
-    const starCount = 280;
+    // 3. Starfield (visible ONLY in twilight/night biomes)
+    const starCount = 260;
     const starPos = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       const theta = Math.random() * Math.PI * 2;
@@ -245,16 +267,17 @@ export class SkyAndAtmosphere {
         color: '#e8f3ff',
         size: 1.35,
         transparent: true,
-        opacity: 0,
+        opacity: 0.92,
         fog: false,
         depthWrite: false,
       })
     );
+    this.stars.visible = false;
     this.group.add(this.stars);
 
-    // 4. High-Resolution 512x256 Volumetric Layered Clouds (Multi-Depth Parallax)
+    // 4. Batched Volumetric Layered Clouds (1 InstancedMesh Draw Call vs 20 Sprites)
     const cloudTex = this.createPainterlyCloudTexture(maxAnisotropy);
-    this.cloudMat = new THREE.SpriteMaterial({
+    this.cloudMat = new THREE.MeshBasicMaterial({
       map: cloudTex,
       color: '#ffe4c4',
       transparent: true,
@@ -262,23 +285,29 @@ export class SkyAndAtmosphere {
       depthWrite: false,
       fog: false,
     });
-    for (let i = 0; i < 20; i++) {
-      const sp = new THREE.Sprite(this.cloudMat);
+    const cloudGeo = new THREE.PlaneGeometry(1, 1);
+    this.cloudMesh = new THREE.InstancedMesh(cloudGeo, this.cloudMat, CLOUD_COUNT);
+    this.cloudMesh.frustumCulled = false;
+
+    for (let i = 0; i < CLOUD_COUNT; i++) {
       const depthLayer = i % 3;
       const sx = 34 + (i % 5) * 14 + depthLayer * 6;
       const sy = sx * (0.34 + (i % 3) * 0.05);
-      sp.scale.set(sx, sy, 1);
-      const x = -155 + (i / 20) * 310 + (Math.random() - 0.5) * 18;
-      const y = 24 + (i % 4) * 10.5 + depthLayer * 3.5;
-      const z = -148 - depthLayer * 22;
-      sp.position.set(x, y, z);
-      this.clouds.push({
-        sprite: sp,
-        speed: (0.42 + (i % 4) * 0.2) * (1 - depthLayer * 0.18),
-        baseY: y,
-      });
-      this.group.add(sp);
+      this.cloudSX[i] = sx;
+      this.cloudSY[i] = sy;
+      this.cloudX[i] = -155 + (i / CLOUD_COUNT) * 310 + (Math.random() - 0.5) * 18;
+      this.cloudY[i] = 24 + (i % 4) * 10.5 + depthLayer * 3.5;
+      this.cloudZ[i] = -148 - depthLayer * 22;
+      this.cloudSpeed[i] = (0.42 + (i % 4) * 0.2) * (1 - depthLayer * 0.18);
+
+      this.dummy.position.set(this.cloudX[i], this.cloudY[i], this.cloudZ[i]);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(sx, sy, 1);
+      this.dummy.updateMatrix();
+      this.cloudMesh.setMatrixAt(i, this.dummy.matrix);
     }
+    this.cloudMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(this.cloudMesh);
 
     // 5. Iconic Snow-Capped Mt. Fuji Silhouette & Panoramic Horizon Ranges
     this.fujiMat = new THREE.ShaderMaterial({
@@ -333,28 +362,52 @@ export class SkyAndAtmosphere {
       depthWrite: false,
       fog: true,
     });
-    this.petalMesh = new THREE.InstancedMesh(petalGeo, this.petalMat, this.petalCount);
+    this.petalMesh = new THREE.InstancedMesh(petalGeo, this.petalMat, this.maxPetalCount);
     this.petalMesh.frustumCulled = false;
+    this.petalMesh.count = this.activePetalCount;
+    this.petalMesh.visible = this.activePetalCount > 0;
 
-    this.px = new Float32Array(this.petalCount);
-    this.py = new Float32Array(this.petalCount);
-    this.pz = new Float32Array(this.petalCount);
-    this.vx = new Float32Array(this.petalCount);
-    this.vy = new Float32Array(this.petalCount);
-    this.vz = new Float32Array(this.petalCount);
-    this.rx = new Float32Array(this.petalCount);
-    this.ry = new Float32Array(this.petalCount);
-    this.rz = new Float32Array(this.petalCount);
-    this.vrx = new Float32Array(this.petalCount);
-    this.vry = new Float32Array(this.petalCount);
-    this.vrz = new Float32Array(this.petalCount);
-    this.pScale = new Float32Array(this.petalCount);
-    this.pPhase = new Float32Array(this.petalCount);
+    this.px = new Float32Array(this.maxPetalCount);
+    this.py = new Float32Array(this.maxPetalCount);
+    this.pz = new Float32Array(this.maxPetalCount);
+    this.vx = new Float32Array(this.maxPetalCount);
+    this.vy = new Float32Array(this.maxPetalCount);
+    this.vz = new Float32Array(this.maxPetalCount);
+    this.rx = new Float32Array(this.maxPetalCount);
+    this.ry = new Float32Array(this.maxPetalCount);
+    this.rz = new Float32Array(this.maxPetalCount);
+    this.vrx = new Float32Array(this.maxPetalCount);
+    this.vry = new Float32Array(this.maxPetalCount);
+    this.vrz = new Float32Array(this.maxPetalCount);
+    this.pScale = new Float32Array(this.maxPetalCount);
+    this.pPhase = new Float32Array(this.maxPetalCount);
 
-    for (let i = 0; i < this.petalCount; i++) {
+    for (let i = 0; i < this.maxPetalCount; i++) {
       this.resetPetal(i, true);
     }
     this.group.add(this.petalMesh);
+  }
+
+  /**
+   * Dynamically adjusts active atmospheric particle count based on graphics quality & user density.
+   */
+  setParticleBudget(density: ParticleDensity, quality: GraphicsQuality): void {
+    if (density === 'off') {
+      this.activePetalCount = 0;
+    } else {
+      const base =
+        quality === 'high'
+          ? 180
+          : quality === 'balanced'
+          ? 120
+          : quality === 'esports'
+          ? 48
+          : 65;
+      const mult = density === 'low' ? 0.45 : density === 'high' ? 1.15 : 1.0;
+      this.activePetalCount = Math.max(0, Math.min(this.maxPetalCount, Math.round(base * mult)));
+    }
+    this.petalMesh.count = this.activePetalCount;
+    this.petalMesh.visible = this.activePetalCount > 0;
   }
 
   applyBiome(biome: BiomeConfig): void {
@@ -368,8 +421,11 @@ export class SkyAndAtmosphere {
     this.skyMat.uniforms.uNight.value = biome.isNight ? 1.0 : 0.0;
 
     const [sx, sy, sz] = biome.sunPosition;
-    const sunDir = new THREE.Vector3(sx, sy, sz).normalize();
-    this.skyMat.uniforms.uSunDir.value.copy(sunDir);
+    this.tmpVec3.set(sx, sy, sz).normalize();
+    this.skyMat.uniforms.uSunDir.value.copy(this.tmpVec3);
+    (this.skyMat.uniforms.uSunAzimuth.value as THREE.Vector2)
+      .set(this.tmpVec3.x, this.tmpVec3.z)
+      .normalize();
 
     this.sunMesh.position.set(sx, sy, sz);
     (this.sunMesh.material as THREE.MeshBasicMaterial).color.set(biome.sunColor);
@@ -379,23 +435,22 @@ export class SkyAndAtmosphere {
     this.sunBeam.position.set(sx * 0.72, sy * 0.78 + 4, sz * 0.92);
     (this.sunBeam.material as THREE.SpriteMaterial).color.set(biome.sunColor);
     (this.sunBeam.material as THREE.SpriteMaterial).opacity = biome.isNight ? 0.05 : 0.16;
+    this.sunBeam.visible = !biome.isNight;
 
     // Mt. Fuji, mountain ranges & valley mist harmony
     this.fujiMat.uniforms.uBaseColor.value.set(biome.fujiBaseColor);
     this.fujiMat.uniforms.uSnowColor.value.set(biome.fujiSnowColor);
-    this.fujiMat.uniforms.uSunDir.value.copy(sunDir);
+    this.fujiMat.uniforms.uSunDir.value.copy(this.tmpVec3);
     this.fujiMat.uniforms.uSunTint.value.set(biome.dirLightColor);
     this.fujiMat.uniforms.uFogColor.value.set(biome.fogColor);
 
-    this.rangeFarMat.color
-      .set(biome.hillFarColor)
-      .lerp(new THREE.Color(biome.fogColor), 0.36);
+    this.tmpColor.set(biome.fogColor);
+    this.rangeFarMat.color.set(biome.hillFarColor).lerp(this.tmpColor, 0.36);
     this.rangeMidMat.color.set(biome.hillNearColor);
     this.valleyMistMat.color.set(biome.fogColor);
     this.valleyMistMat.opacity = biome.isNight ? 0.32 : 0.44;
 
-    const starMat = this.stars.material as THREE.PointsMaterial;
-    starMat.opacity = biome.isNight ? 0.92 : 0;
+    this.stars.visible = biome.isNight;
 
     this.cloudMat.color.set(biome.cloudLightColor);
     this.cloudMat.opacity = biome.isNight ? 0.34 : 0.82;
@@ -413,11 +468,10 @@ export class SkyAndAtmosphere {
         ? ['#e8682c', '#f59b2a', '#d44528', '#f5c23b']
         : [biome.particleColor, biome.sunColor, biome.particleColor];
 
-    const col = new THREE.Color();
-    for (let i = 0; i < this.petalCount; i++) {
-      col.set(palette[i % palette.length]);
-      if (isFireflies) col.multiplyScalar(1.1);
-      this.petalMesh.setColorAt(i, col);
+    for (let i = 0; i < this.maxPetalCount; i++) {
+      this.tmpColor.set(palette[i % palette.length]);
+      if (isFireflies) this.tmpColor.multiplyScalar(1.1);
+      this.petalMesh.setColorAt(i, this.tmpColor);
     }
     if (this.petalMesh.instanceColor) {
       this.petalMesh.instanceColor.needsUpdate = true;
@@ -432,30 +486,37 @@ export class SkyAndAtmosphere {
     _comboFever = 0
   ): void {
     this.skyMat.uniforms.uTime.value = elapsed;
-    this.skyMat.uniforms.uPulse.value = THREE.MathUtils.lerp(
-      this.skyMat.uniforms.uPulse.value,
-      beatEnergy,
-      Math.min(1, dt * 8)
-    );
+    const pulseAlpha = 1 - Math.exp(-dt * 8);
+    this.skyMat.uniforms.uPulse.value += (beatEnergy - this.skyMat.uniforms.uPulse.value) * pulseAlpha;
 
     // Subtle organic sun halo breathing
     const haloScale = 54 + Math.sin(elapsed * 0.9) * 2.5 + beatEnergy * 4.0;
     this.sunHalo.scale.set(haloScale, haloScale, 1);
 
-    // Drift layered clouds serenely
-    for (const c of this.clouds) {
-      c.sprite.position.x += c.speed * dt;
-      if (c.sprite.position.x > 165) c.sprite.position.x = -165;
+    // Drift batched InstancedMesh clouds serenely (1 draw call)
+    this.dummy.rotation.set(0, 0, 0);
+    for (let i = 0; i < CLOUD_COUNT; i++) {
+      let x = this.cloudX[i] + this.cloudSpeed[i] * dt;
+      if (x > 165) x = -165;
+      this.cloudX[i] = x;
+      this.dummy.position.set(x, this.cloudY[i], this.cloudZ[i]);
+      this.dummy.scale.set(this.cloudSX[i], this.cloudSY[i], 1);
+      this.dummy.updateMatrix();
+      this.cloudMesh.setMatrixAt(i, this.dummy.matrix);
     }
+    this.cloudMesh.instanceMatrix.needsUpdate = true;
 
-    // Update InstancedMesh pooled natural atmospheric particles (zero heap alloc)
+    // Update only active atmospheric particles (skipped completely when density === 'off')
+    const count = this.activePetalCount;
+    if (count === 0) return;
+
     const isFloaty =
       this.currentBiome?.particleType === 'fireflies' ||
       this.currentBiome?.particleType === 'dust' ||
       this.currentBiome?.particleType === 'embers';
     const speedFactor = 0.22 + worldSpeed * 0.032;
 
-    for (let i = 0; i < this.petalCount; i++) {
+    for (let i = 0; i < count; i++) {
       const phase = this.pPhase[i];
       const flutterX = Math.sin(elapsed * 1.45 + phase) * (isFloaty ? 0.55 : 1.35);
       const flutterY = isFloaty
@@ -524,7 +585,7 @@ export class SkyAndAtmosphere {
 
   private createMtFujiGeometry(): THREE.LatheGeometry {
     const pts: THREE.Vector2[] = [];
-    const steps = 18;
+    const steps = 16;
     const rTop = 0.075;
     const rBase = 1.05;
     for (let i = 0; i <= steps; i++) {
@@ -533,7 +594,7 @@ export class SkyAndAtmosphere {
       pts.push(new THREE.Vector2(r, t));
     }
     pts.push(new THREE.Vector2(0.0, 0.975));
-    const geo = new THREE.LatheGeometry(pts, 40);
+    const geo = new THREE.LatheGeometry(pts, 32);
     geo.computeVertexNormals();
     return geo;
   }
@@ -631,7 +692,6 @@ export class SkyAndAtmosphere {
     const ctx = c.getContext('2d')!;
     ctx.clearRect(0, 0, 512, 256);
 
-    // Rich sunlit upper billows + warm-shaded atmospheric underside
     const puffs: Array<[number, number, number, number, string, string]> = [
       [252, 164, 154, 48, 'rgba(176,144,186,0.58)', 'rgba(154,124,172,0.0)'],
       [158, 146, 108, 60, 'rgba(255,244,232,0.84)', 'rgba(182,148,196,0.0)'],

@@ -42,6 +42,26 @@ export function computeRankGrade(
   return 'D';
 }
 
+/**
+ * Returns a non-destructive mirrored copy of `chart` with lanes flipped (0<->3, 1<->2).
+ */
+export function mirrorChartData(chart: ChartData): ChartData {
+  const flip = (l: number): LaneIndex => (3 - l) as LaneIndex;
+  return {
+    ...chart,
+    notes: chart.notes.map((n) => ({
+      ...n,
+      lane: flip(n.lane),
+      points: n.points
+        ? n.points.map((p) => ({
+            timeMs: p.timeMs,
+            lane: flip(p.lane),
+          }))
+        : undefined,
+    })),
+  };
+}
+
 interface ActiveHold {
   note: ChartNote;
   pointerId: number;
@@ -60,24 +80,28 @@ interface ActiveSlide {
 }
 
 /**
- * Pure, deterministic JudgmentEngine for Horizon Pulse.
- * - Tap: judge press against PERFECT / GREAT / BAD / MISS
- * - Hold: judge head press AND require accurate release right at endTimeMs to earn combo again!
- *   - Releasing too early or holding past +155ms after endTimeMs causes MISS & resets combo.
- * - Slide (Geser Lajur): judge start press, smoothly track finger across lanes following Hermite curve,
- *   judge intermediate checkpoints + final lane arrival.
- * - Game Progress: Cumulative performance progress (0..100%) crossing Rank thresholds C / B / A / A+ / S.
+ * Pure, deterministic, O(1)-amortized JudgmentEngine for Horizon Pulse (120–240+ FPS ready).
+ * - Monotonic `pendingCursor` eliminates per-frame O(N) full-chart scans on both `update()` and `handlePointerDown()`
+ * - Precomputed `lastNoteEndMs` eliminates per-frame array `.reduce()` in `isFinished()`
+ * - Zero-allocation scratch buffers during active hold/slide tracking
  */
 export class JudgmentEngine {
   private chart: ChartData;
   private notes: ChartNote[];
   private totalJudgments: number;
+  private lastNoteEndMs: number;
+  private pendingCursor = 0;
+
   private visualStates = new Map<string, NoteVisualState>();
   private noteVisualKinds = new Map<string, NoteVisualKind>();
 
   private activeHolds = new Map<string, ActiveHold>();
   private activeSlides = new Map<string, ActiveSlide>();
   private pointerToActiveNote = new Map<number, { kind: 'hold' | 'slide'; noteId: string }>();
+
+  // Reusable zero-GC scratch arrays
+  private expiredIdsScratch: string[] = [];
+  private sustainScratch: Array<{ laneFloat: number; kind: NoteVisualKind }> = [];
 
   private counts: Record<JudgmentGrade, number> = {
     PERFECT: 0,
@@ -106,12 +130,16 @@ export class JudgmentEngine {
     this.maxPossibleComboSum = (this.totalJudgments * (this.totalJudgments + 1)) / 2;
     this.onJudgment = onJudgment;
 
+    let maxEnd = 0;
     const simIds = findSimultaneousNoteIds(this.notes);
     for (let i = 0; i < this.notes.length; i++) {
       const n = this.notes[i];
+      const end = n.endTimeMs ?? n.timeMs;
+      if (end > maxEnd) maxEnd = end;
       this.visualStates.set(n.id, { status: 'pending' });
       this.noteVisualKinds.set(n.id, resolveNoteVisualKind(n, simIds.has(n.id), i));
     }
+    this.lastNoteEndMs = maxEnd;
   }
 
   getVisualStates(): Map<string, NoteVisualState> {
@@ -119,18 +147,22 @@ export class JudgmentEngine {
   }
 
   /**
-   * Returns active hold / slide lanes for continuous 3D sustain sparks while held.
+   * Returns active hold / slide lanes for continuous 3D sustain sparks while held (zero-GC buffer reuse).
    */
   getActiveSustainLanes(): Array<{ laneFloat: number; kind: NoteVisualKind }> {
-    const out: Array<{ laneFloat: number; kind: NoteVisualKind }> = [];
-    for (const h of this.activeHolds.values()) {
-      out.push({ laneFloat: h.note.lane, kind: 'hold' });
+    this.sustainScratch.length = 0;
+    if (this.activeHolds.size > 0) {
+      for (const h of this.activeHolds.values()) {
+        this.sustainScratch.push({ laneFloat: h.note.lane, kind: 'hold' });
+      }
     }
-    for (const [id, s] of this.activeSlides.entries()) {
-      const vis = this.visualStates.get(id);
-      out.push({ laneFloat: vis?.currentGuideLane ?? s.note.lane, kind: 'slide' });
+    if (this.activeSlides.size > 0) {
+      for (const [id, s] of this.activeSlides.entries()) {
+        const vis = this.visualStates.get(id);
+        this.sustainScratch.push({ laneFloat: vis?.currentGuideLane ?? s.note.lane, kind: 'slide' });
+      }
     }
-    return out;
+    return this.sustainScratch;
   }
 
   getStats(): GameplayStats {
@@ -169,7 +201,8 @@ export class JudgmentEngine {
 
   buildResult(isNewBest = false): GameplayResult {
     const stats = this.getStats();
-    const fullCombo = stats.counts.BAD === 0 && stats.counts.MISS === 0 && stats.maxCombo >= this.totalJudgments;
+    const fullCombo =
+      stats.counts.BAD === 0 && stats.counts.MISS === 0 && stats.maxCombo >= this.totalJudgments;
     const allPerfect = fullCombo && stats.counts.GREAT === 0;
     const grade = computeRankGrade(stats.accuracy, fullCombo, allPerfect);
 
@@ -188,8 +221,20 @@ export class JudgmentEngine {
     };
   }
 
+  private advancePendingCursor(): void {
+    const len = this.notes.length;
+    while (this.pendingCursor < len) {
+      const st = this.visualStates.get(this.notes[this.pendingCursor].id);
+      if (st && st.status !== 'pending') {
+        this.pendingCursor++;
+      } else {
+        break;
+      }
+    }
+  }
+
   /**
-   * Handle finger/key press on a lane at `songTimeMs`.
+   * Handle finger/key press on a lane at `songTimeMs` (O(1) amortized using `pendingCursor`).
    */
   handlePointerDown(
     pointerId: number,
@@ -197,16 +242,19 @@ export class JudgmentEngine {
     laneFloat: number,
     songTimeMs: number
   ): JudgmentEvent | null {
-    // Find earliest pending note on this lane within the BAD window
+    this.advancePendingCursor();
+
     let candidate: ChartNote | null = null;
     let bestDelta = Infinity;
+    const len = this.notes.length;
 
-    for (const n of this.notes) {
-      const st = this.visualStates.get(n.id);
-      if (!st || st.status !== 'pending') continue;
-      if (n.lane !== lane) continue;
+    for (let i = this.pendingCursor; i < len; i++) {
+      const n = this.notes[i];
       const delta = songTimeMs - n.timeMs;
       if (delta < -TIMING_WINDOWS.TAP.BAD) break; // sorted by timeMs -> no later note can be closer
+      if (n.lane !== lane) continue;
+      const st = this.visualStates.get(n.id);
+      if (!st || st.status !== 'pending') continue;
       if (Math.abs(delta) <= TIMING_WINDOWS.TAP.BAD && Math.abs(delta) < Math.abs(bestDelta)) {
         candidate = n;
         bestDelta = delta;
@@ -225,6 +273,7 @@ export class JudgmentEngine {
 
     if (candidate.type === 'tap') {
       this.visualStates.set(candidate.id, { status: 'done' });
+      this.advancePendingCursor();
       return this.recordJudgment(grade, bestDelta, lane, candidate, 'tap', songTimeMs);
     }
 
@@ -233,6 +282,7 @@ export class JudgmentEngine {
       this.visualStates.set(candidate.id, { status: 'active' });
       this.activeHolds.set(candidate.id, { note: candidate, pointerId, endTimeMs });
       this.pointerToActiveNote.set(pointerId, { kind: 'hold', noteId: candidate.id });
+      this.advancePendingCursor();
       return this.recordJudgment(grade, bestDelta, lane, candidate, 'hold-start', songTimeMs);
     }
 
@@ -260,6 +310,7 @@ export class JudgmentEngine {
         lastUpdateMs: songTimeMs,
       });
       this.pointerToActiveNote.set(pointerId, { kind: 'slide', noteId: candidate.id });
+      this.advancePendingCursor();
       return this.recordJudgment(grade, bestDelta, lane, candidate, 'slide-start', songTimeMs);
     }
 
@@ -291,7 +342,6 @@ export class JudgmentEngine {
       if (!hold) return null;
       this.activeHolds.delete(bound.noteId);
 
-      // Hold release precision evaluation!
       const delta = songTimeMs - hold.endTimeMs;
       const absD = Math.abs(delta);
       let grade: JudgmentGrade;
@@ -313,9 +363,7 @@ export class JudgmentEngine {
       const endLane = slide.points[slide.points.length - 1].lane;
       const dist = Math.abs(slide.lastPointerLane - endLane);
 
-      // If released right at the slide tail window while on target lane -> complete cleanly!
       if (Math.abs(delta) <= TIMING_WINDOWS.SLIDE_END.GREAT && dist <= 0.92) {
-        // Award any remaining intermediate checkpoints before final judgment
         while (slide.nextCheckpointIdx < slide.points.length - 1) {
           const cp = slide.points[slide.nextCheckpointIdx++];
           this.recordJudgment('PERFECT', 0, cp.lane, slide.note, 'slide-checkpoint', songTimeMs);
@@ -328,7 +376,6 @@ export class JudgmentEngine {
         return this.recordJudgment(grade, delta, endLane, slide.note, 'slide-end', songTimeMs);
       }
 
-      // Lifted too early -> MISS all remaining slide judgments
       this.visualStates.set(slide.note.id, { status: 'missed' });
       let lastEv: JudgmentEvent | null = null;
       while (slide.nextCheckpointIdx < slide.points.length) {
@@ -344,39 +391,75 @@ export class JudgmentEngine {
   }
 
   /**
-   * Per-frame update:
+   * Per-frame O(1)-amortized update:
    * 1. Auto-miss unpressed pending notes that passed +BAD window
    * 2. Auto-miss active Hold notes held TOO LONG past endTimeMs + HOLD_RELEASE.BAD
    * 3. Track active Slide ribbon position, trigger checkpoints, complete smoothly at endTimeMs
    */
   update(songTimeMs: number): JudgmentEvent[] {
     const emitted: JudgmentEvent[] = [];
+    this.advancePendingCursor();
 
-    // 1. Check overdue pending notes
-    for (const n of this.notes) {
+    // 1. Check overdue pending notes starting from monotonic pendingCursor (breaks immediately on future notes!)
+    const len = this.notes.length;
+    for (let i = this.pendingCursor; i < len; i++) {
+      const n = this.notes[i];
+      if (songTimeMs - n.timeMs <= TIMING_WINDOWS.TAP.BAD) {
+        break;
+      }
       const st = this.visualStates.get(n.id);
       if (!st || st.status !== 'pending') continue;
-      if (songTimeMs - n.timeMs > TIMING_WINDOWS.TAP.BAD) {
-        this.visualStates.set(n.id, { status: 'missed' });
-        if (n.type === 'tap') {
-          emitted.push(this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, n.lane, n, 'tap', songTimeMs));
-        } else if (n.type === 'hold') {
-          // Missed head -> miss both head & release
-          emitted.push(this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, n.lane, n, 'hold-start', songTimeMs));
-          emitted.push(this.recordJudgment('MISS', TIMING_WINDOWS.HOLD_RELEASE.BAD + 1, n.lane, n, 'hold-release', songTimeMs));
-        } else if (n.type === 'slide') {
-          const pts = n.points && n.points.length >= 2 ? n.points : [{ timeMs: n.timeMs, lane: n.lane }, { timeMs: n.endTimeMs ?? n.timeMs + 500, lane: n.lane }];
-          for (let i = 0; i < pts.length; i++) {
-            const phase = i === 0 ? 'slide-start' : i === pts.length - 1 ? 'slide-end' : 'slide-checkpoint';
-            emitted.push(this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, pts[i].lane, n, phase, songTimeMs));
-          }
+
+      this.visualStates.set(n.id, { status: 'missed' });
+      if (n.type === 'tap') {
+        emitted.push(
+          this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, n.lane, n, 'tap', songTimeMs)
+        );
+      } else if (n.type === 'hold') {
+        emitted.push(
+          this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, n.lane, n, 'hold-start', songTimeMs)
+        );
+        emitted.push(
+          this.recordJudgment(
+            'MISS',
+            TIMING_WINDOWS.HOLD_RELEASE.BAD + 1,
+            n.lane,
+            n,
+            'hold-release',
+            songTimeMs
+          )
+        );
+      } else if (n.type === 'slide') {
+        const pts =
+          n.points && n.points.length >= 2
+            ? n.points
+            : [
+                { timeMs: n.timeMs, lane: n.lane },
+                { timeMs: n.endTimeMs ?? n.timeMs + 500, lane: n.lane },
+              ];
+        for (let p = 0; p < pts.length; p++) {
+          const phase =
+            p === 0 ? 'slide-start' : p === pts.length - 1 ? 'slide-end' : 'slide-checkpoint';
+          emitted.push(
+            this.recordJudgment('MISS', TIMING_WINDOWS.TAP.BAD + 1, pts[p].lane, n, phase, songTimeMs)
+          );
         }
       }
     }
+    this.advancePendingCursor();
 
-    // 2. Check active Hold notes held too long past their release window!
-    for (const [id, hold] of Array.from(this.activeHolds.entries())) {
-      if (songTimeMs > hold.endTimeMs + TIMING_WINDOWS.HOLD_RELEASE.BAD) {
+    // 2. Check active Hold notes held too long past their release window (zero alloc when empty)
+    if (this.activeHolds.size > 0) {
+      this.expiredIdsScratch.length = 0;
+      for (const [id, hold] of this.activeHolds.entries()) {
+        if (songTimeMs > hold.endTimeMs + TIMING_WINDOWS.HOLD_RELEASE.BAD) {
+          this.expiredIdsScratch.push(id);
+        }
+      }
+      for (let i = 0; i < this.expiredIdsScratch.length; i++) {
+        const id = this.expiredIdsScratch[i];
+        const hold = this.activeHolds.get(id);
+        if (!hold) continue;
         this.activeHolds.delete(id);
         this.pointerToActiveNote.delete(hold.pointerId);
         this.visualStates.set(id, { status: 'missed' });
@@ -393,56 +476,64 @@ export class JudgmentEngine {
       }
     }
 
-    // 3. Track active Slide notes
-    for (const [id, slide] of Array.from(this.activeSlides.entries())) {
-      const dtMs = Math.max(0, songTimeMs - slide.lastUpdateMs);
-      slide.lastUpdateMs = songTimeMs;
+    // 3. Track active Slide notes (zero alloc when empty)
+    if (this.activeSlides.size > 0) {
+      this.expiredIdsScratch.length = 0;
+      for (const [id, slide] of this.activeSlides.entries()) {
+        const dtMs = Math.max(0, songTimeMs - slide.lastUpdateMs);
+        slide.lastUpdateMs = songTimeMs;
 
-      const targetLane = evaluateSlideLane(slide.points, songTimeMs);
-      const vis = this.visualStates.get(id);
-      if (vis) vis.currentGuideLane = targetLane;
+        const targetLane = evaluateSlideLane(slide.points, songTimeMs);
+        const vis = this.visualStates.get(id);
+        if (vis) vis.currentGuideLane = targetLane;
 
-      const dist = Math.abs(slide.lastPointerLane - targetLane);
-      if (dist > 0.92) {
-        slide.offTrackMs += dtMs;
-      } else {
-        slide.offTrackMs = Math.max(0, slide.offTrackMs - dtMs * 1.5);
-      }
-
-      // Trigger intermediate checkpoints if finger is following the path
-      while (
-        slide.nextCheckpointIdx < slide.points.length - 1 &&
-        songTimeMs >= slide.points[slide.nextCheckpointIdx].timeMs
-      ) {
-        const cp = slide.points[slide.nextCheckpointIdx++];
-        const cpDist = Math.abs(slide.lastPointerLane - cp.lane);
-        const cpGrade: JudgmentGrade = cpDist <= 0.72 ? 'PERFECT' : cpDist <= 1.05 ? 'GREAT' : 'BAD';
-        emitted.push(this.recordJudgment(cpGrade, 0, cp.lane, slide.note, 'slide-checkpoint', songTimeMs));
-      }
-
-      // Drifted off-track too long -> fail slide
-      if (slide.offTrackMs > 150) {
-        this.activeSlides.delete(id);
-        this.pointerToActiveNote.delete(slide.pointerId);
-        this.visualStates.set(id, { status: 'missed' });
-        while (slide.nextCheckpointIdx < slide.points.length) {
-          const pt = slide.points[slide.nextCheckpointIdx++];
-          const phase = slide.nextCheckpointIdx === slide.points.length ? 'slide-end' : 'slide-checkpoint';
-          emitted.push(this.recordJudgment('MISS', 0, pt.lane, slide.note, phase, songTimeMs));
+        const dist = Math.abs(slide.lastPointerLane - targetLane);
+        if (dist > 0.92) {
+          slide.offTrackMs += dtMs;
+        } else {
+          slide.offTrackMs = Math.max(0, slide.offTrackMs - dtMs * 1.5);
         }
-        continue;
+
+        while (
+          slide.nextCheckpointIdx < slide.points.length - 1 &&
+          songTimeMs >= slide.points[slide.nextCheckpointIdx].timeMs
+        ) {
+          const cp = slide.points[slide.nextCheckpointIdx++];
+          const cpDist = Math.abs(slide.lastPointerLane - cp.lane);
+          const cpGrade: JudgmentGrade = cpDist <= 0.72 ? 'PERFECT' : cpDist <= 1.05 ? 'GREAT' : 'BAD';
+          emitted.push(
+            this.recordJudgment(cpGrade, 0, cp.lane, slide.note, 'slide-checkpoint', songTimeMs)
+          );
+        }
+
+        if (slide.offTrackMs > 150 || songTimeMs >= slide.endTimeMs) {
+          this.expiredIdsScratch.push(id);
+        }
       }
 
-      // Smooth arrival at slide end!
-      if (songTimeMs >= slide.endTimeMs) {
+      for (let i = 0; i < this.expiredIdsScratch.length; i++) {
+        const id = this.expiredIdsScratch[i];
+        const slide = this.activeSlides.get(id);
+        if (!slide) continue;
         this.activeSlides.delete(id);
         this.pointerToActiveNote.delete(slide.pointerId);
-        const endLane = slide.points[slide.points.length - 1].lane;
-        const endDist = Math.abs(slide.lastPointerLane - endLane);
-        const grade: JudgmentGrade =
-          endDist <= 0.72 ? 'PERFECT' : endDist <= 1.05 ? 'GREAT' : 'BAD';
-        this.visualStates.set(id, { status: 'done' });
-        emitted.push(this.recordJudgment(grade, 0, endLane, slide.note, 'slide-end', songTimeMs));
+
+        if (slide.offTrackMs > 150) {
+          this.visualStates.set(id, { status: 'missed' });
+          while (slide.nextCheckpointIdx < slide.points.length) {
+            const pt = slide.points[slide.nextCheckpointIdx++];
+            const phase =
+              slide.nextCheckpointIdx === slide.points.length ? 'slide-end' : 'slide-checkpoint';
+            emitted.push(this.recordJudgment('MISS', 0, pt.lane, slide.note, phase, songTimeMs));
+          }
+        } else {
+          const endLane = slide.points[slide.points.length - 1].lane;
+          const endDist = Math.abs(slide.lastPointerLane - endLane);
+          const grade: JudgmentGrade =
+            endDist <= 0.72 ? 'PERFECT' : endDist <= 1.05 ? 'GREAT' : 'BAD';
+          this.visualStates.set(id, { status: 'done' });
+          emitted.push(this.recordJudgment(grade, 0, endLane, slide.note, 'slide-end', songTimeMs));
+        }
       }
     }
 
@@ -451,12 +542,8 @@ export class JudgmentEngine {
 
   isFinished(songTimeMs: number, songDurationMs: number): boolean {
     if (this.activeHolds.size > 0 || this.activeSlides.size > 0) return false;
-    const lastNoteEnd = this.notes.reduce(
-      (max, n) => Math.max(max, n.endTimeMs ?? n.timeMs),
-      0
-    );
     const allJudged = this.judgedCount >= this.totalJudgments;
-    if (allJudged && songTimeMs >= lastNoteEnd + 900) return true;
+    if (allJudged && songTimeMs >= this.lastNoteEndMs + 900) return true;
     return songTimeMs >= songDurationMs + 800;
   }
 
@@ -471,12 +558,10 @@ export class JudgmentEngine {
     this.counts[grade] += 1;
     this.judgedCount += 1;
 
-    // Weight for accuracy & score
     if (grade === 'PERFECT') this.weightedAccuracySum += 1.0;
     else if (grade === 'GREAT') this.weightedAccuracySum += 0.75;
     else if (grade === 'BAD') this.weightedAccuracySum += 0.35;
 
-    // Combo rule: PERFECT and GREAT continue combo; BAD and MISS reset combo!
     if (grade === 'PERFECT' || grade === 'GREAT') {
       this.combo += 1;
       if (this.combo > this.maxCombo) this.maxCombo = this.combo;

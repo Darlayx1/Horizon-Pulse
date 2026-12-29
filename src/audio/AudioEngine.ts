@@ -1,14 +1,19 @@
 /**
- * Sample-accurate Web Audio Engine for Horizon Pulse.
+ * Sample-accurate, High-Refresh-Rate Web Audio Engine for Horizon Pulse.
  * Supports:
+ * - Sub-millisecond PLL clock interpolation (performance.now + AudioContext.currentTime)
+ *   for silky-smooth note scrolling at 120, 144, 165, 240, and 360 FPS with zero audio-quantum judder
  * - Negative lead-in time before t = 0 so notes smoothly approach the Perfect line before beat 1
  * - Arbitrary start position (crucial for Editor "Play from here" & 3D Playtest!)
  * - Playback rate adjustment (0.5x .. 1.25x for Track Editor)
- * - Clean pause / resume / seek with zero drift
- * - Cached decoded AudioBuffers by key
+ * - Bounded LRU decoded AudioBuffer cache (max 3 songs) to prevent mobile RAM bloat
+ * - Per-frame deduplicated FFT sampling & precomputed spectrum bin tables
  */
 
+import type { HitsoundPack } from '../types/gameplay';
 import { HitsoundSynth } from './HitsoundSynth';
+
+const MAX_CACHED_AUDIO_BUFFERS = 3;
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -24,8 +29,9 @@ export class AudioEngine {
   private musicVolume = 0.85;
   private sfxVolume = 0.78;
   private hitsoundEnabled = true;
+  private hitsoundPack: HitsoundPack = 'crystal';
 
-  // Transport clock state
+  // Transport clock state + sub-millisecond PLL interpolator for >120 FPS displays
   private playing = false;
   private paused = false;
   private playbackRate = 1.0;
@@ -33,9 +39,22 @@ export class AudioEngine {
   private anchorSongMs = 0;
   private pausedSongMs = 0;
 
+  private pllPerfAnchorMs = 0;
+  private pllSongAnchorMs = 0;
+  private lastObservedCtxTime = -1;
+  private lastReturnedSongMs = -Infinity;
+
+  // Per-frame FFT deduplication & precomputed spectrum bin indices
+  private lastFftSamplePerfMs = -1;
+  private cachedBarLen = 0;
+  private barStartBins = new Uint16Array(0);
+  private barEndBins = new Uint16Array(0);
+
   ensureContext(): AudioContext {
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx({ latencyHint: 'interactive' });
       this.musicGain = this.ctx.createGain();
       this.musicGain.gain.value = this.musicVolume;
@@ -45,7 +64,7 @@ export class AudioEngine {
       this.freqBins = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
       this.musicGain.connect(this.analyser);
       this.analyser.connect(this.ctx.destination);
-      this.hitsound = new HitsoundSynth(this.ctx, this.sfxVolume);
+      this.hitsound = new HitsoundSynth(this.ctx, this.sfxVolume, this.hitsoundPack);
       this.hitsound.setEnabled(this.hitsoundEnabled);
     }
     if (this.ctx.state === 'suspended') {
@@ -76,9 +95,42 @@ export class AudioEngine {
     this.hitsound?.setEnabled(enabled);
   }
 
+  setHitsoundPack(pack: HitsoundPack): void {
+    this.hitsoundPack = pack;
+    this.hitsound?.setPack(pack);
+  }
+
+  /**
+   * Stores an AudioBuffer in the bounded LRU cache (max 3 songs) while preserving `currentBuffer`.
+   */
+  cacheBuffer(key: string, buffer: AudioBuffer): void {
+    if (this.bufferCache.has(key)) {
+      this.bufferCache.delete(key);
+    }
+    this.bufferCache.set(key, buffer);
+    while (this.bufferCache.size > MAX_CACHED_AUDIO_BUFFERS) {
+      let evicted = false;
+      for (const [oldKey, oldBuf] of this.bufferCache.entries()) {
+        if (oldKey !== key && oldBuf !== this.currentBuffer) {
+          this.bufferCache.delete(oldKey);
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) break;
+    }
+  }
+
+  getCacheSize(): number {
+    return this.bufferCache.size;
+  }
+
   async loadFromUrl(key: string, url: string): Promise<AudioBuffer> {
     const cached = this.bufferCache.get(key);
     if (cached) {
+      // Refresh LRU recency
+      this.bufferCache.delete(key);
+      this.bufferCache.set(key, cached);
       this.currentBuffer = cached;
       return cached;
     }
@@ -87,22 +139,24 @@ export class AudioEngine {
     if (!res.ok) throw new Error(`Gagal memuat audio (${res.status}): ${url}`);
     const arr = await res.arrayBuffer();
     const decoded = await ctx.decodeAudioData(arr);
-    this.bufferCache.set(key, decoded);
     this.currentBuffer = decoded;
+    this.cacheBuffer(key, decoded);
     return decoded;
   }
 
   async loadFromBlob(key: string, blob: Blob): Promise<AudioBuffer> {
     const cached = this.bufferCache.get(key);
     if (cached) {
+      this.bufferCache.delete(key);
+      this.bufferCache.set(key, cached);
       this.currentBuffer = cached;
       return cached;
     }
     const ctx = this.ensureContext();
     const arr = await blob.arrayBuffer();
     const decoded = await ctx.decodeAudioData(arr);
-    this.bufferCache.set(key, decoded);
     this.currentBuffer = decoded;
+    this.cacheBuffer(key, decoded);
     return decoded;
   }
 
@@ -145,7 +199,7 @@ export class AudioEngine {
     }
 
     if (startMs < 0) {
-      const leadSec = (-startMs / 1000) / this.playbackRate;
+      const leadSec = -startMs / 1000 / this.playbackRate;
       src.start(now + scheduleSafety + leadSec, 0);
       this.anchorCtxTime = now + scheduleSafety;
       this.anchorSongMs = startMs;
@@ -155,6 +209,13 @@ export class AudioEngine {
       this.anchorCtxTime = now + scheduleSafety;
       this.anchorSongMs = offsetSec * 1000;
     }
+
+    // Initialize high-refresh PLL interpolator right at the scheduled audio anchor
+    const initialSongMs = this.anchorSongMs + (now - this.anchorCtxTime) * 1000 * this.playbackRate;
+    this.pllPerfAnchorMs = performance.now();
+    this.pllSongAnchorMs = initialSongMs;
+    this.lastObservedCtxTime = now;
+    this.lastReturnedSongMs = initialSongMs;
 
     this.currentSource = src;
     this.playing = true;
@@ -180,6 +241,7 @@ export class AudioEngine {
     this.playing = false;
     this.paused = false;
     this.pausedSongMs = 0;
+    this.lastReturnedSongMs = -Infinity;
   }
 
   isPlaying(): boolean {
@@ -194,20 +256,62 @@ export class AudioEngine {
     return this.playbackRate;
   }
 
+  /**
+   * Returns sub-millisecond monotonic song time in milliseconds.
+   * Fuses `performance.now()` with `AudioContext.currentTime` via a gentle PLL so
+   * high-refresh displays (120Hz / 144Hz / 165Hz / 240Hz+) glide smoothly between
+   * Web Audio's 2.67–5.8ms render quanta while remaining locked to audio hardware time.
+   */
   getCurrentTimeMs(): number {
     if (!this.playing || !this.ctx) {
       return this.pausedSongMs;
     }
-    const elapsedSec = this.ctx.currentTime - this.anchorCtxTime;
-    return this.anchorSongMs + elapsedSec * 1000 * this.playbackRate;
+
+    const ctxTime = this.ctx.currentTime;
+    const perfNow = performance.now();
+    const ctxSongMs = this.anchorSongMs + (ctxTime - this.anchorCtxTime) * 1000 * this.playbackRate;
+    let estSongMs = this.pllSongAnchorMs + (perfNow - this.pllPerfAnchorMs) * this.playbackRate;
+
+    if (ctxTime !== this.lastObservedCtxTime) {
+      this.lastObservedCtxTime = ctxTime;
+      const err = ctxSongMs - estSongMs;
+      if (Math.abs(err) > 14) {
+        // Large discontinuity (tab resume / OS audio buffer jump) -> snap cleanly
+        estSongMs = ctxSongMs;
+        this.pllSongAnchorMs = ctxSongMs;
+        this.pllPerfAnchorMs = perfNow;
+      } else {
+        // Smooth PLL pull removes clock drift without introducing frame jitter
+        const corrected = estSongMs + err * 0.28;
+        estSongMs = corrected;
+        this.pllSongAnchorMs = corrected;
+        this.pllPerfAnchorMs = perfNow;
+      }
+    }
+
+    // Enforce monotonic forward progress so notes never micro-jitter backwards by 0.1ms
+    if (estSongMs < this.lastReturnedSongMs && this.lastReturnedSongMs - estSongMs < 20) {
+      estSongMs = this.lastReturnedSongMs;
+    }
+    this.lastReturnedSongMs = estSongMs;
+    return estSongMs;
+  }
+
+  private sampleFftOncePerFrame(): boolean {
+    if (!this.playing || !this.analyser || !this.freqBins) return false;
+    const now = performance.now();
+    if (now - this.lastFftSamplePerfMs >= 3.0) {
+      this.analyser.getByteFrequencyData(this.freqBins);
+      this.lastFftSamplePerfMs = now;
+    }
+    return true;
   }
 
   /**
    * Returns normalized bass/beat energy [0..1] for subtle 3D horizon & atmosphere pulse.
    */
   getBeatEnergy(): number {
-    if (!this.playing || !this.analyser || !this.freqBins) return 0;
-    this.analyser.getByteFrequencyData(this.freqBins);
+    if (!this.sampleFftOncePerFrame() || !this.freqBins) return 0;
     let sum = 0;
     const count = Math.min(12, this.freqBins.length);
     for (let i = 0; i < count; i++) sum += this.freqBins[i];
@@ -216,28 +320,43 @@ export class AudioEngine {
 
   /**
    * Fills a pre-allocated Float32Array with smoothed logarithmic frequency bars [0..1]
-   * for the real-time HUD Audio Visualizer (zero per-frame heap allocation).
+   * for the real-time HUD Audio Visualizer (zero per-frame heap allocation, frame-rate independent).
    */
-  getSpectrumBars(out: Float32Array): void {
+  getSpectrumBars(out: Float32Array, dt = 1 / 60): void {
     const n = out.length;
-    if (!this.playing || !this.analyser || !this.freqBins) {
-      for (let i = 0; i < n; i++) out[i] *= 0.84;
+    if (!this.sampleFftOncePerFrame() || !this.freqBins) {
+      const decay = Math.pow(0.84, dt * 60);
+      for (let i = 0; i < n; i++) out[i] *= decay;
       return;
     }
-    this.analyser.getByteFrequencyData(this.freqBins);
+
     const binCount = this.freqBins.length; // 128 bins
-    const usableBins = Math.floor(binCount * 0.74);
+    if (this.cachedBarLen !== n) {
+      this.cachedBarLen = n;
+      this.barStartBins = new Uint16Array(n);
+      this.barEndBins = new Uint16Array(n);
+      const usableBins = Math.floor(binCount * 0.74);
+      for (let i = 0; i < n; i++) {
+        const start = Math.floor(Math.pow(i / n, 1.4) * usableBins);
+        const end = Math.max(start + 1, Math.floor(Math.pow((i + 1) / n, 1.4) * usableBins));
+        this.barStartBins[i] = start;
+        this.barEndBins[i] = Math.min(binCount, end);
+      }
+    }
+
+    const attackRate = 1 - Math.exp(-dt * 48);
+    const releaseRate = 1 - Math.exp(-dt * 15);
+
     for (let i = 0; i < n; i++) {
-      const start = Math.floor(Math.pow(i / n, 1.4) * usableBins);
-      const end = Math.max(start + 1, Math.floor(Math.pow((i + 1) / n, 1.4) * usableBins));
+      const start = this.barStartBins[i];
+      const end = this.barEndBins[i];
       let peak = 0;
-      for (let b = start; b < end && b < binCount; b++) {
+      for (let b = start; b < end; b++) {
         const v = this.freqBins[b];
         if (v > peak) peak = v;
       }
-      // Subtle bell curve weighting so mid-high bars stay lively alongside bass
       const target = Math.min(1, (peak / 255) * 1.18);
-      const rate = target > out[i] ? 0.56 : 0.22;
+      const rate = target > out[i] ? attackRate : releaseRate;
       out[i] += (target - out[i]) * rate;
     }
   }

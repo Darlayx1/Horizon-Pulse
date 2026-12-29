@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import { BIOMES, type BiomeConfig } from '../data/biomes';
 import type { BiomeId, ChartNote, LaneIndex, NoteVisualKind } from '../types/chart';
-import type { GraphicsQuality, JudgmentGrade } from '../types/gameplay';
+import type {
+  FeatureOverride,
+  GraphicsQuality,
+  JudgmentGrade,
+  ParticleDensity,
+  TargetFpsOption,
+  UserSettings,
+} from '../types/gameplay';
 import { SkyAndAtmosphere } from './SkyAndAtmosphere';
 import { WorldBuilder } from './WorldBuilder';
 import { HighwayTrack, HIGHWAY_WIDTH, PERFECT_LINE_Z, laneToX } from './HighwayTrack';
@@ -16,6 +23,13 @@ export interface SekaiCameraParams {
   z: number;
   lookY: number;
   lookZ: number;
+}
+
+export interface ScenePerfMetrics {
+  fps: number;
+  frameTimeMs: number;
+  drawCalls: number;
+  triangles: number;
 }
 
 /**
@@ -39,22 +53,38 @@ export function computeSekaiCameraParams(aspect: number): SekaiCameraParams {
 
 /**
  * Computes crisp physical DPR per graphics preset while enforcing a safe pixel budget
- * so mobile Retina/AMOLED displays render razor-sharp and 4K monitors maintain smooth 60 FPS.
+ * so mobile Retina/AMOLED displays render razor-sharp and 4K / 120–240Hz displays sustain smooth FPS.
  */
 export function computeEffectivePixelRatio(
   quality: GraphicsQuality,
   width: number,
   height: number,
-  deviceDpr: number
+  deviceDpr: number,
+  resolutionScale = 1.0
 ): number {
   const safeW = Math.max(1, width);
   const safeH = Math.max(1, height);
   const safeDpr = Number.isFinite(deviceDpr) && deviceDpr > 0 ? deviceDpr : 1;
-  const cap = quality === 'high' ? 3.0 : quality === 'balanced' ? 2.25 : 1.5;
+  const safeScale = Math.max(0.7, Math.min(1.0, Number.isFinite(resolutionScale) ? resolutionScale : 1.0));
+  const cap =
+    quality === 'high'
+      ? 3.0
+      : quality === 'balanced'
+      ? 2.25
+      : quality === 'esports'
+      ? 1.75
+      : 1.5;
   const pixelBudget =
-    quality === 'high' ? 4_200_000 : quality === 'balanced' ? 2_600_000 : 1_500_000;
+    quality === 'high'
+      ? 4_200_000
+      : quality === 'balanced'
+      ? 2_600_000
+      : quality === 'esports'
+      ? 1_800_000
+      : 1_500_000;
   const budgetDpr = Math.sqrt(pixelBudget / (safeW * safeH));
-  return Math.max(1.0, Math.min(safeDpr, cap, budgetDpr));
+  const baseDpr = Math.max(1.0, Math.min(safeDpr, cap, budgetDpr));
+  return safeScale < 0.999 ? Math.max(0.75, baseDpr * safeScale) : baseDpr;
 }
 
 export class HorizonScene {
@@ -68,28 +98,51 @@ export class HorizonScene {
   private dirLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
   private lampLights: THREE.PointLight[] = [];
-  private lampPositions: THREE.Vector3[] = [
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-  ];
+  private activeLampLightCount = 0;
+  private lampPositions: THREE.Vector3[] = [new THREE.Vector3(), new THREE.Vector3()];
   private fog: THREE.FogExp2;
 
   private pmremGenerator: THREE.PMREMGenerator;
-  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private envCache = new Map<BiomeId, THREE.WebGLRenderTarget>();
 
   private sky: SkyAndAtmosphere;
   private world: WorldBuilder;
   readonly highway: HighwayTrack;
   readonly notes: NoteRenderer3D;
 
+  // Quality, performance, & visual customization state
   private quality: GraphicsQuality = 'balanced';
+  private resolutionScale = 1.0;
+  private shadowsMode: FeatureOverride = 'auto';
+  private bloomMode: FeatureOverride = 'auto';
+  private particleDensity: ParticleDensity = 'normal';
+  private targetFps: TargetFpsOption = 'unlimited';
+  private cameraFovOffset = 0;
+  private reducedMotion = false;
+
+  // Scene mode & power lifecycle state
   private mode: SceneMode = 'menu';
+  private running = false;
+  private paused = false;
+  private tabHidden = false;
   private elapsed = 0;
   private lastRaf = 0;
+  private lastRenderMs = 0;
   private rafId = 0;
+
+  // Live zero-GC FPS & frame-time telemetry
+  private perfFrameCount = 0;
+  private perfWindowStartMs = 0;
+  private perfEmaFrameMs = 8.33;
+  private perfMetrics: ScenePerfMetrics = {
+    fps: 0,
+    frameTimeMs: 0,
+    drawCalls: 0,
+    triangles: 0,
+  };
+
   private worldSpeed = 16;
-  private currentBiomeId: BiomeId = 'sakura-breeze';
+  private currentBiomeId: BiomeId | null = null;
   private currentBiome: BiomeConfig = BIOMES['sakura-breeze'];
   private baseDirLightIntensity = 2.35;
   private comboFeverTarget = 0;
@@ -98,6 +151,7 @@ export class HorizonScene {
   private onFrameCallback: ((dt: number, beatEnergy: number) => void) | null = null;
   private getBeatEnergyFn: (() => number) | null = null;
   private onViewportChangeCallback: (() => void) | null = null;
+  private tmpProjectVec = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement, quality: GraphicsQuality = 'balanced') {
     this.quality = quality;
@@ -106,17 +160,19 @@ export class HorizonScene {
       antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
+      stencil: false,
+      preserveDrawingBuffer: false,
     });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.shadowMap.enabled = quality !== 'battery';
+    this.renderer.shadowMap.enabled = this.resolveShadowsEnabled();
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const initW = Math.max(1, window.innerWidth);
     const initH = Math.max(1, window.innerHeight);
     this.renderer.setPixelRatio(
-      computeEffectivePixelRatio(quality, initW, initH, window.devicePixelRatio || 1)
+      computeEffectivePixelRatio(quality, initW, initH, window.devicePixelRatio || 1, this.resolutionScale)
     );
     this.renderer.setSize(initW, initH, false);
 
@@ -127,18 +183,16 @@ export class HorizonScene {
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.pmremGenerator.compileEquirectangularShader();
 
-    // Scenic horizon camera in menu; switches to Project SEKAI precision framing in gameplay
     this.camera = new THREE.PerspectiveCamera(49, initW / initH, 0.2, 300);
     this.camera.position.set(0, 5.25, 12.1);
     this.camera.lookAt(0, 1.85, -26.5);
 
-    // Realistic sunlit + shadowed lighting rig (low flat ambient + sky/ground bounce + shadow-casting sun + soft rim)
     this.ambientLight = new THREE.AmbientLight('#ffd9cc', 0.28);
     this.hemiLight = new THREE.HemisphereLight('#f5aac8', '#3b3045', 0.72);
     this.dirLight = new THREE.DirectionalLight('#ffba73', 2.35);
     this.dirLight.position.set(-28, 22, -6);
     this.dirLight.target.position.set(0, 0, -24);
-    this.dirLight.castShadow = quality !== 'battery';
+    this.dirLight.castShadow = this.resolveShadowsEnabled();
     this.configureShadowCamera(quality);
 
     this.rimLight = new THREE.DirectionalLight('#ffd59c', 0.36);
@@ -152,17 +206,16 @@ export class HorizonScene {
       this.rimLight
     );
 
-    // Pooled dynamic streetlamp PointLights that illuminate nearby houses, fences & sidewalks in real time
-    for (let i = 0; i < 3; i++) {
+    // Pooled dynamic streetlamp PointLights (added/removed from scene dynamically so daylight = 0 PointLights!)
+    for (let i = 0; i < 2; i++) {
       const pl = new THREE.PointLight('#ffd485', 0, 18, 2);
       pl.castShadow = false;
       this.lampLights.push(pl);
-      this.scene.add(pl);
     }
 
-    // Subsystems with crisp anisotropic texture filtering
-    const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4);
-    const particleCount = quality === 'high' ? 210 : quality === 'balanced' ? 150 : 85;
+    // Cap anisotropy at 4 to keep roads razor-sharp while reducing mobile TMU cache pressure
+    const maxAnisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy() || 4);
+    const particleCount = quality === 'high' ? 180 : quality === 'balanced' ? 120 : 65;
     this.sky = new SkyAndAtmosphere(particleCount, maxAnisotropy);
     this.world = new WorldBuilder(maxAnisotropy);
     this.highway = new HighwayTrack(maxAnisotropy);
@@ -170,15 +223,52 @@ export class HorizonScene {
 
     this.scene.add(this.sky.group, this.world.group, this.highway.group, this.notes.group);
 
-    // High-resolution MSAA + interaction-only selective HDR bloom pipeline
-    this.postFX = new PostProcessingPipeline(this.renderer, this.scene, this.camera, quality);
+    this.postFX = new PostProcessingPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      quality,
+      this.bloomMode
+    );
 
-    // Start in flagship Sakura Golden Hour biome
     this.applyBiome('sakura-breeze');
     this.applyQuality(quality);
 
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleResize);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+
+    // Expose read-only runtime telemetry helper for performance verification
+    (window as unknown as { __horizonScene?: HorizonScene }).__horizonScene = this;
+  }
+
+  private resolveShadowsEnabled(): boolean {
+    if (this.shadowsMode === 'off') return false;
+    if (this.shadowsMode === 'on') return true;
+    return this.quality === 'high' || this.quality === 'balanced';
+  }
+
+  private resolveActiveLampLightCount(): number {
+    if (!this.currentBiome.streetLampGlow) return 0;
+    if (this.quality === 'battery' || this.quality === 'esports') return 0;
+    return this.quality === 'high' ? 2 : 1;
+  }
+
+  private syncLampLightsInScene(): void {
+    const desired = this.resolveActiveLampLightCount();
+    if (desired === this.activeLampLightCount) return;
+    for (let i = 0; i < this.lampLights.length; i++) {
+      const pl = this.lampLights[i];
+      const shouldBeInScene = i < desired;
+      const isInScene = pl.parent === this.scene;
+      if (shouldBeInScene && !isInScene) {
+        this.scene.add(pl);
+      } else if (!shouldBeInScene && isInScene) {
+        pl.intensity = 0;
+        this.scene.remove(pl);
+      }
+    }
+    this.activeLampLightCount = desired;
   }
 
   setFrameHooks(
@@ -194,10 +284,29 @@ export class HorizonScene {
     this.notes.group.visible = mode === 'gameplay';
     this.highway.group.visible = mode !== 'editor';
     if (mode !== 'gameplay') {
+      this.paused = false;
       this.highway.clearPressed();
       this.setComboTier(0);
+      this.postFX.setBloomActive(false);
     }
     this.updateCameraForViewport();
+    this.syncLoopState();
+  }
+
+  /**
+   * Freezes 3D rendering while gameplay is paused so the device cools down immediately.
+   */
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    this.syncLoopState();
+  }
+
+  /**
+   * Compiles bloom shaders once during gameplay lead-in for zero first-hit stutter.
+   */
+  warmupPostFX(): void {
+    this.postFX.warmup();
   }
 
   setWorldSpeed(speed: number): void {
@@ -211,23 +320,70 @@ export class HorizonScene {
 
   applyQuality(quality: GraphicsQuality): void {
     this.quality = quality;
+    this.applyGraphicsConfig();
+  }
+
+  /**
+   * Applies all visual, performance, and high-refresh settings live without restarting gameplay.
+   */
+  applyVisualSettings(settings: UserSettings): void {
+    const graphicsChanged =
+      this.quality !== settings.graphicsQuality ||
+      this.resolutionScale !== settings.resolutionScale ||
+      this.shadowsMode !== settings.shadowsMode ||
+      this.bloomMode !== settings.bloomMode;
+
+    this.quality = settings.graphicsQuality;
+    this.resolutionScale = settings.resolutionScale;
+    this.shadowsMode = settings.shadowsMode;
+    this.bloomMode = settings.bloomMode;
+    this.particleDensity = settings.particleDensity;
+    this.targetFps = settings.targetFps;
+    this.cameraFovOffset = settings.cameraFovOffset;
+    this.reducedMotion = settings.reducedMotion;
+
+    this.sky.setParticleBudget(this.particleDensity, this.quality);
+    this.highway.setParticleDensity(this.particleDensity);
+    this.highway.setGlowIntensity(settings.laneGlowIntensity);
+    this.notes.setNoteScale(settings.noteScale);
+
+    if (graphicsChanged) {
+      this.applyGraphicsConfig();
+    } else {
+      this.updateCameraForViewport();
+    }
+  }
+
+  private applyGraphicsConfig(): void {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     this.renderer.setPixelRatio(
-      computeEffectivePixelRatio(quality, w, h, window.devicePixelRatio || 1)
+      computeEffectivePixelRatio(
+        this.quality,
+        w,
+        h,
+        window.devicePixelRatio || 1,
+        this.resolutionScale
+      )
     );
 
-    const enableShadows = quality !== 'battery';
+    const enableShadows = this.resolveShadowsEnabled();
     this.renderer.shadowMap.enabled = enableShadows;
     this.dirLight.castShadow = enableShadows;
-    this.configureShadowCamera(quality);
+    this.configureShadowCamera(this.quality);
     this.renderer.shadowMap.needsUpdate = true;
 
-    this.postFX.setQuality(quality);
+    this.sky.setParticleBudget(this.particleDensity, this.quality);
+    this.syncLampLightsInScene();
+    this.postFX.setConfig(this.quality, this.bloomMode);
     this.handleResize();
   }
 
   applyBiome(biomeId: BiomeId): void {
+    // Idempotent guard: never rebuild 13 neighborhood segments or PMREM if biome is unchanged!
+    if (this.currentBiomeId === biomeId) {
+      return;
+    }
     this.currentBiomeId = biomeId;
     const biome: BiomeConfig = BIOMES[biomeId] ?? BIOMES['sakura-breeze'];
     this.currentBiome = biome;
@@ -244,7 +400,6 @@ export class HorizonScene {
     this.baseDirLightIntensity = biome.dirLightIntensity;
     this.dirLight.color.set(biome.dirLightColor);
     this.dirLight.intensity = biome.dirLightIntensity;
-    // Oblique raking sunlight angle aligned with biome sun side for long realistic architectural shadows
     const sunSide = biome.sunPosition[0] >= 0 ? 1 : -1;
     const sunX = sunSide * Math.max(24, Math.abs(biome.sunPosition[0]) * 0.72);
     const sunY = Math.max(17, biome.sunPosition[1] * 0.92);
@@ -261,9 +416,9 @@ export class HorizonScene {
     for (const pl of this.lampLights) {
       pl.color.set(biome.lampGlowColor);
     }
+    this.syncLampLightsInScene();
 
-    // Build procedural sky/ground IBL environment map so buildings, roofs, and metal catch sky light
-    // (Matte MeshLambertMaterial highway deck automatically ignores IBL, staying 100% glare-free!)
+    // Cached procedural sky/ground PMREM environment map per biome (instant switching)
     this.updateProceduralEnvironment(biome);
 
     this.sky.applyBiome(biome);
@@ -273,7 +428,13 @@ export class HorizonScene {
   }
 
   getBiomeId(): BiomeId {
-    return this.currentBiomeId;
+    return this.currentBiomeId ?? 'sakura-breeze';
+  }
+
+  getPerformanceMetrics(): ScenePerfMetrics {
+    this.perfMetrics.drawCalls = this.renderer.info.render.calls;
+    this.perfMetrics.triangles = this.renderer.info.render.triangles;
+    return this.perfMetrics;
   }
 
   loadChartNotes(notes: ChartNote[], noteSpeed: number): void {
@@ -306,15 +467,13 @@ export class HorizonScene {
   }
 
   /**
-   * Projects the 4-lane highway edges at the Perfect Line (z = 0) to normalized screen X [0..1],
-   * enabling razor-sharp touchscreen lane mapping across any phone/tablet aspect ratio!
+   * Projects the 4-lane highway edges at the Perfect Line (z = 0) to normalized screen X [0..1].
    */
   getHighwayScreenBounds(): { leftNorm: number; rightNorm: number; laneCentersNorm: number[] } {
     this.camera.updateMatrixWorld();
     const projectX = (worldX: number): number => {
-      const v = new THREE.Vector3(worldX, 0.05, PERFECT_LINE_Z);
-      v.project(this.camera);
-      return (v.x + 1) * 0.5;
+      this.tmpProjectVec.set(worldX, 0.05, PERFECT_LINE_Z).project(this.camera);
+      return (this.tmpProjectVec.x + 1) * 0.5;
     };
     return {
       leftNorm: projectX(-HIGHWAY_WIDTH * 0.5),
@@ -323,40 +482,102 @@ export class HorizonScene {
     };
   }
 
-  /**
-   * Projects a point right above the Judgment Line (z = -0.95) to normalized screen Y [0..1]
-   * so hit judgment feedback (PERFECT / GREAT / BAD / MISS) sits low near the receptor pads
-   * and NEVER blocks incoming notes higher up the runway!
-   */
   getJudgeAnchorNormY(referenceZ = -0.95): number {
     this.camera.updateMatrixWorld();
-    const pt = new THREE.Vector3(0, 0.08, referenceZ);
-    pt.project(this.camera);
-    const normY = (1 - pt.y) * 0.5;
+    this.tmpProjectVec.set(0, 0.08, referenceZ).project(this.camera);
+    const normY = (1 - this.tmpProjectVec.y) * 0.5;
     return Math.max(0.68, Math.min(0.745, normY));
   }
 
-  /**
-   * Computes the exact horizontal midpoint [0..1] between the right edge of the note highway
-   * at mid-screen depth (around where the Combo label floats) and the right edge of the screen.
-   */
   getComboCenterNormX(referenceZ = -6.0): number {
     this.camera.updateMatrixWorld();
-    const edge = new THREE.Vector3(HIGHWAY_WIDTH * 0.5 + 0.14, 0.08, referenceZ);
-    edge.project(this.camera);
-    const rightEdgeNorm = (edge.x + 1) * 0.5;
+    this.tmpProjectVec.set(HIGHWAY_WIDTH * 0.5 + 0.14, 0.08, referenceZ).project(this.camera);
+    const rightEdgeNorm = (this.tmpProjectVec.x + 1) * 0.5;
     const mid = (rightEdgeNorm + 1.0) * 0.5;
     return Math.max(0.78, Math.min(0.885, mid));
   }
 
   start(): void {
+    this.running = true;
+    this.syncLoopState();
+  }
+
+  stop(): void {
+    this.running = false;
+    this.stopRaf();
+  }
+
+  private shouldTick(): boolean {
+    if (!this.running || this.tabHidden) return false;
+    if (this.mode === 'editor') return false;
+    if (this.mode === 'gameplay' && this.paused) return false;
+    return true;
+  }
+
+  private syncLoopState(): void {
+    if (this.shouldTick()) {
+      this.startRaf();
+    } else {
+      this.stopRaf();
+    }
+  }
+
+  private stopRaf(): void {
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+  }
+
+  private startRaf(): void {
     if (this.rafId) return;
-    this.lastRaf = performance.now();
+    const nowInit = performance.now();
+    this.lastRaf = nowInit;
+    this.lastRenderMs = 0;
+    this.perfWindowStartMs = nowInit;
+    this.perfFrameCount = 0;
+
     const tick = (now: number) => {
+      if (!this.shouldTick()) {
+        this.rafId = 0;
+        return;
+      }
       this.rafId = requestAnimationFrame(tick);
-      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastRaf) / 1000));
+
+      // Frame pacing:
+      // - Menu mode: calm 30 FPS to keep mobile devices cool between songs
+      // - Gameplay mode: 'unlimited' runs at full native 120/144/165/240+ Hz;
+      //   numeric caps (60/90/120/144) pace cleanly with 0.85ms VSync tolerance
+      const minIntervalMs =
+        this.mode === 'menu'
+          ? 32.5
+          : this.targetFps === 'unlimited'
+          ? 0
+          : 1000 / this.targetFps - 0.85;
+
+      if (minIntervalMs > 0 && this.lastRenderMs > 0 && now - this.lastRenderMs < minIntervalMs) {
+        return;
+      }
+
+      const rawDt = (now - this.lastRaf) / 1000;
+      const dt = Math.min(0.05, Math.max(0.0005, rawDt));
       this.lastRaf = now;
+      this.lastRenderMs = now;
       this.elapsed += dt;
+
+      // Measure live FPS & smooth EMA frame time (zero allocations)
+      this.perfFrameCount++;
+      const frameDeltaMs = rawDt * 1000;
+      if (frameDeltaMs > 0 && frameDeltaMs < 200) {
+        this.perfEmaFrameMs += (frameDeltaMs - this.perfEmaFrameMs) * 0.12;
+      }
+      const winElapsed = now - this.perfWindowStartMs;
+      if (winElapsed >= 250) {
+        this.perfMetrics.fps = Math.round((this.perfFrameCount * 1000) / winElapsed);
+        this.perfMetrics.frameTimeMs = Math.round(this.perfEmaFrameMs * 10) / 10;
+        this.perfFrameCount = 0;
+        this.perfWindowStartMs = now;
+      }
 
       const beatEnergy = this.getBeatEnergyFn ? this.getBeatEnergyFn() : 0;
 
@@ -364,18 +585,12 @@ export class HorizonScene {
         this.onFrameCallback(dt, beatEnergy);
       }
 
-      // Skip heavy 3D renders while Track Editor covers the screen to save mobile battery
-      if (this.mode === 'editor') {
-        return;
-      }
+      // Frame-rate-independent combo fever damping
+      const feverAlpha = 1 - Math.exp(-dt * 4.5);
+      const targetFever = this.mode === 'gameplay' ? this.comboFeverTarget : 0;
+      this.comboFever += (targetFever - this.comboFever) * feverAlpha;
 
-      this.comboFever = THREE.MathUtils.lerp(
-        this.comboFever,
-        this.mode === 'gameplay' ? this.comboFeverTarget : 0,
-        Math.min(1, dt * 4.5)
-      );
-
-      // Gentle organic cloud-drift sunlight modulation so the environment feels alive
+      // Gentle organic cloud-drift sunlight modulation
       const cloudDrift =
         0.94 +
         0.06 * (Math.sin(this.elapsed * 0.24) * 0.62 + Math.sin(this.elapsed * 0.58 + 1.3) * 0.38);
@@ -383,12 +598,18 @@ export class HorizonScene {
 
       // Scenic horizon camera in menu vs rock-steady Project SEKAI camera in gameplay
       if (this.mode === 'menu') {
-        this.camera.position.x = Math.sin(this.elapsed * 0.32) * 0.62;
-        this.camera.position.y = 5.25 + Math.sin(this.elapsed * 0.48) * 0.12;
+        if (this.reducedMotion) {
+          this.camera.position.x = 0;
+          this.camera.position.y = 5.25;
+        } else {
+          this.camera.position.x = Math.sin(this.elapsed * 0.32) * 0.62;
+          this.camera.position.y = 5.25 + Math.sin(this.elapsed * 0.48) * 0.12;
+        }
         this.camera.lookAt(0, 1.85, -26.5);
       } else {
         this.camera.position.set(0, this.gameplayCam.y, this.gameplayCam.z);
-        const liveFov = this.gameplayCam.fov - beatEnergy * 0.14;
+        const beatKick = this.reducedMotion ? 0 : beatEnergy * 0.14;
+        const liveFov = this.gameplayCam.fov + this.cameraFovOffset - beatKick;
         if (Math.abs(this.camera.fov - liveFov) > 0.01) {
           this.camera.fov = liveFov;
           this.camera.updateProjectionMatrix();
@@ -403,41 +624,48 @@ export class HorizonScene {
       this.highway.update(dt, beatEnergy, activeSpeed);
 
       // Move pooled warm PointLights smoothly to the nearest streetlamps passing by the player
-      this.updateDynamicStreetLampLights();
+      if (this.activeLampLightCount > 0) {
+        this.updateDynamicStreetLampLights();
+      }
 
-      // Strictly interaction-only HDR bloom boost (zero when idle)
+      // Strictly interaction-only HDR bloom: dynamically bypasses EffectComposer when idle/menu!
       const interactionEnergy =
         this.mode === 'gameplay' ? this.highway.getInteractionEnergy() : 0;
-      this.postFX.setDynamicBoost(interactionEnergy * 0.12);
+      const needsBloom =
+        this.mode === 'gameplay' &&
+        (interactionEnergy > 0.004 || this.notes.hasActiveGlow());
+      this.postFX.setBloomActive(needsBloom);
+      if (needsBloom) {
+        this.postFX.setDynamicBoost(interactionEnergy * 0.12);
+      }
 
       this.postFX.render();
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
-  stop(): void {
-    if (this.rafId) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = 0;
-    }
-  }
-
   dispose(): void {
     this.stop();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleResize);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.notes.clear();
-    if (this.envRenderTarget) {
-      this.envRenderTarget.dispose();
-      this.envRenderTarget = null;
+    for (const rt of this.envCache.values()) {
+      rt.dispose();
     }
+    this.envCache.clear();
     this.pmremGenerator.dispose();
     this.postFX.dispose();
     this.renderer.dispose();
   }
 
+  private handleVisibilityChange = (): void => {
+    this.tabHidden = document.hidden;
+    this.syncLoopState();
+  };
+
   private configureShadowCamera(quality: GraphicsQuality): void {
-    const mapSize = quality === 'high' ? 2048 : 1024;
+    const mapSize = quality === 'high' ? 1024 : 768;
     if (this.dirLight.shadow.mapSize.width !== mapSize) {
       this.dirLight.shadow.mapSize.set(mapSize, mapSize);
       if (this.dirLight.shadow.map) {
@@ -445,38 +673,29 @@ export class HorizonScene {
         this.dirLight.shadow.map = null;
       }
     }
+    // Tightened frustum focused on visible corridor (-74..+18) for sharp texel density at 4x less fill-rate
     const cam = this.dirLight.shadow.camera;
-    cam.left = -34;
-    cam.right = 34;
-    cam.top = 44;
-    cam.bottom = -16;
-    cam.near = 4;
-    cam.far = 130;
+    cam.left = -24;
+    cam.right = 24;
+    cam.top = 34;
+    cam.bottom = -14;
+    cam.near = 6;
+    cam.far = 92;
     cam.updateProjectionMatrix();
-    this.dirLight.shadow.bias = -0.0004;
-    this.dirLight.shadow.normalBias = 0.038;
+    this.dirLight.shadow.bias = -0.0005;
+    this.dirLight.shadow.normalBias = 0.036;
   }
 
   private updateDynamicStreetLampLights(): void {
-    const activeCount =
-      !this.currentBiome.streetLampGlow || this.quality === 'battery'
-        ? 0
-        : this.quality === 'high'
-        ? 3
-        : 2;
-
-    if (activeCount === 0) {
-      for (const pl of this.lampLights) pl.intensity = 0;
-      return;
-    }
+    const activeCount = this.activeLampLightCount;
+    if (activeCount <= 0) return;
 
     const found = this.world.getNearestLampPositions(-12, activeCount, this.lampPositions);
     const baseIntensity = this.currentBiome.isNight ? 9.5 : 5.2;
-    for (let i = 0; i < this.lampLights.length; i++) {
+    for (let i = 0; i < activeCount; i++) {
       const pl = this.lampLights[i];
       if (i < found) {
         pl.position.copy(this.lampPositions[i]);
-        // Subtle warm flicker breath
         const shimmer = 0.96 + 0.04 * Math.sin(this.elapsed * 3.1 + i * 2.1);
         pl.intensity = baseIntensity * shimmer;
       } else {
@@ -486,73 +705,79 @@ export class HorizonScene {
   }
 
   /**
-   * Generates a lightweight procedural sky-to-ground PMREM environment map per biome
-   * for natural ambient PBR reflections on kawara roofs, windows, foliage & metallic trim.
+   * Generates & caches a lightweight procedural sky-to-ground PMREM environment map per biome
+   * so switching biomes on Title / Song Select is instantaneous with zero GPU stalls.
    */
   private updateProceduralEnvironment(biome: BiomeConfig): void {
-    if (this.envRenderTarget) {
-      this.envRenderTarget.dispose();
-      this.envRenderTarget = null;
+    let rt = this.envCache.get(biome.id);
+    if (!rt) {
+      const envScene = new THREE.Scene();
+      const envGeo = new THREE.SphereGeometry(20, 20, 14);
+      const envMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        uniforms: {
+          uTop: { value: new THREE.Color(biome.skyTop) },
+          uMid: { value: new THREE.Color(biome.skyMid) },
+          uHorizon: { value: new THREE.Color(biome.skyHorizon) },
+          uGround: { value: new THREE.Color(biome.hemiGround) },
+          uSunDir: { value: new THREE.Vector3(...biome.sunPosition).normalize() },
+          uSunColor: { value: new THREE.Color(biome.sunColor) },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uTop;
+          uniform vec3 uMid;
+          uniform vec3 uHorizon;
+          uniform vec3 uGround;
+          uniform vec3 uSunDir;
+          uniform vec3 uSunColor;
+          varying vec3 vDir;
+          void main() {
+            vec3 d = normalize(vDir);
+            vec3 col;
+            if (d.y >= 0.0) {
+              col = mix(uHorizon, uMid, smoothstep(0.0, 0.3, d.y));
+              col = mix(col, uTop, smoothstep(0.25, 0.85, d.y));
+            } else {
+              col = mix(uHorizon * 0.65, uGround, smoothstep(0.0, 0.45, -d.y));
+            }
+            float sunDot = max(0.0, dot(d, normalize(uSunDir)));
+            col += uSunColor * pow(sunDot, 16.0) * 0.55;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      });
+      const envMesh = new THREE.Mesh(envGeo, envMat);
+      envScene.add(envMesh);
+
+      rt = this.pmremGenerator.fromScene(envScene, 0.04);
+      this.envCache.set(biome.id, rt);
+
+      envGeo.dispose();
+      envMat.dispose();
     }
 
-    const envScene = new THREE.Scene();
-    const envGeo = new THREE.SphereGeometry(20, 24, 16);
-    const envMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      uniforms: {
-        uTop: { value: new THREE.Color(biome.skyTop) },
-        uMid: { value: new THREE.Color(biome.skyMid) },
-        uHorizon: { value: new THREE.Color(biome.skyHorizon) },
-        uGround: { value: new THREE.Color(biome.hemiGround) },
-        uSunDir: { value: new THREE.Vector3(...biome.sunPosition).normalize() },
-        uSunColor: { value: new THREE.Color(biome.sunColor) },
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uTop;
-        uniform vec3 uMid;
-        uniform vec3 uHorizon;
-        uniform vec3 uGround;
-        uniform vec3 uSunDir;
-        uniform vec3 uSunColor;
-        varying vec3 vDir;
-        void main() {
-          vec3 d = normalize(vDir);
-          vec3 col;
-          if (d.y >= 0.0) {
-            col = mix(uHorizon, uMid, smoothstep(0.0, 0.3, d.y));
-            col = mix(col, uTop, smoothstep(0.25, 0.85, d.y));
-          } else {
-            col = mix(uHorizon * 0.65, uGround, smoothstep(0.0, 0.45, -d.y));
-          }
-          float sunDot = max(0.0, dot(d, normalize(uSunDir)));
-          col += uSunColor * pow(sunDot, 16.0) * 0.55;
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    });
-    const envMesh = new THREE.Mesh(envGeo, envMat);
-    envScene.add(envMesh);
-
-    this.envRenderTarget = this.pmremGenerator.fromScene(envScene, 0.04);
-    this.scene.environment = this.envRenderTarget.texture;
+    this.scene.environment = rt.texture;
     this.scene.environmentIntensity = biome.isNight ? 0.36 : 0.52;
-
-    envGeo.dispose();
-    envMat.dispose();
   }
 
   private handleResize = (): void => {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     this.renderer.setPixelRatio(
-      computeEffectivePixelRatio(this.quality, w, h, window.devicePixelRatio || 1)
+      computeEffectivePixelRatio(
+        this.quality,
+        w,
+        h,
+        window.devicePixelRatio || 1,
+        this.resolutionScale
+      )
     );
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -566,7 +791,7 @@ export class HorizonScene {
     this.gameplayCam = computeSekaiCameraParams(aspect);
 
     if (this.mode === 'gameplay') {
-      this.camera.fov = this.gameplayCam.fov;
+      this.camera.fov = this.gameplayCam.fov + this.cameraFovOffset;
       this.camera.position.set(0, this.gameplayCam.y, this.gameplayCam.z);
       this.camera.lookAt(0, this.gameplayCam.lookY, this.gameplayCam.lookZ);
     } else {

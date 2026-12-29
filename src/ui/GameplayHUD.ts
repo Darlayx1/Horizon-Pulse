@@ -1,5 +1,6 @@
 import type { ChartData, RankGrade } from '../types/chart';
-import type { GameplayStats, JudgmentEvent } from '../types/gameplay';
+import type { GameplayStats, JudgmentEvent, UserSettings } from '../types/gameplay';
+import type { ScenePerfMetrics } from '../engine3d/HorizonScene';
 import { computeRankGrade, RANK_THRESHOLDS } from '../gameplay/JudgmentEngine';
 
 export interface GameplayHUDCallbacks {
@@ -82,7 +83,13 @@ function rankTierClass(grade: RankGrade): string {
 export class GameplayHUD {
   private root: HTMLElement;
   private showFastLate: boolean;
+  private showTimingMs: boolean;
+  private showFpsCounter: boolean;
+  private showVisualizer: boolean;
+  private showFeverAura: boolean;
 
+  private bgDimEl!: HTMLElement;
+  private fpsBadgeEl!: HTMLElement;
   private scoreZerosEl!: HTMLElement;
   private scoreValEl!: HTMLElement;
   private scoreRowEl!: HTMLElement;
@@ -107,26 +114,37 @@ export class GameplayHUD {
   private vizGradient!: CanvasGradient;
   private vizPeaks = new Float32Array(18);
 
-  // Dirty-check caches to minimize DOM mutations at 60 FPS
+  // Dirty-check caches & zero-reflow dual-keyframe toggle flags
   private lastScoreStr = '';
   private lastProgInt = -1;
-  private lastProgVisual = -1;
+  private lastProgRatio = -1;
   private lastTimeStr = '';
-  private lastSongBarPct = -1;
+  private lastSongBarRatio = -1;
   private lastCombo = -1;
   private lastComboTier = -1;
   private lastRankGrade: RankGrade = 'D';
-  private lastBeatRounded = -1;
+  private lastFpsText = '';
   private milestoneReached: boolean[] = RANK_MILESTONES.map(() => false);
+
+  private judgeAnimFlip = false;
+  private sparkleAnimFlip = false;
+  private comboAnimFlip = false;
+  private scoreAnimFlip = false;
+  private rankAnimFlip = false;
 
   constructor(
     container: HTMLElement,
     chart: ChartData,
-    showFastLate: boolean,
+    settings: UserSettings,
     isPlaytest: boolean,
     cb: GameplayHUDCallbacks
   ) {
-    this.showFastLate = showFastLate;
+    this.showFastLate = settings.showFastLate;
+    this.showTimingMs = settings.showTimingMs;
+    this.showFpsCounter = settings.showFpsCounter;
+    this.showVisualizer = settings.showVisualizer;
+    this.showFeverAura = settings.showFeverAura;
+
     const totalDurStr = formatClock(chart.durationMs);
     const diffSlug = resolveDiffSlug(chart.difficulty);
 
@@ -141,8 +159,11 @@ export class GameplayHUD {
 
     container.innerHTML = `
       <section class="screen gameplay-screen" id="gameplay-touch-surface">
+        <!-- Optional Background Dim Scrim (controlled by Settings -> Background Dim 0..60%) -->
+        <div id="hud-bg-dim" class="hud-bg-dim" style="opacity:${settings.backgroundDim}" aria-hidden="true"></div>
+
         <!-- Subtle Combo Fever Edge Aura (active at 50+ / 100+ combo, zero interference) -->
-        <div id="hud-fever-vignette" class="hud-fever-vignette tier-0" aria-hidden="true"></div>
+        <div id="hud-fever-vignette" class="hud-fever-vignette tier-0 ${settings.showFeverAura ? '' : 'hidden'}" aria-hidden="true"></div>
 
         <!-- TOP HUD ROW: STRICTLY 2 WINGS ONLY (Top-Left & Top-Right; Top-Center & Bottom-Left 100% CLEAR) -->
         <div class="hud-top">
@@ -163,7 +184,6 @@ export class GameplayHUD {
               <div class="hud-progress-track">
                 <div id="hud-prog-fill" class="hud-progress-fill">
                   <span class="hud-progress-sheen"></span>
-                  <span class="hud-progress-tip"></span>
                 </div>
                 <div class="hud-rank-ticks" aria-hidden="true">${ticksHtml}</div>
               </div>
@@ -181,34 +201,37 @@ export class GameplayHUD {
           </div>
 
           <!-- 2. TOP-RIGHT WING: Song Title + Difficulty + Level + Integrated Song Progress + Tactical Pause -->
-          <div class="hud-wing-right hud-interactive">
-            <div class="hud-right-track hud-wing-surface">
-              <div class="hud-track-top-row">
-                <canvas id="hud-visualizer" class="hud-visualizer" width="56" height="14" aria-hidden="true"></canvas>
-                <div class="hud-song-name" title="${this.esc(chart.title)}">${this.esc(chart.title)}</div>
-              </div>
+          <div class="hud-wing-right-col">
+            <div class="hud-wing-right hud-interactive">
+              <div class="hud-right-track hud-wing-surface">
+                <div class="hud-track-top-row">
+                  <canvas id="hud-visualizer" class="hud-visualizer ${settings.showVisualizer ? '' : 'hidden'}" width="56" height="14" aria-hidden="true"></canvas>
+                  <div class="hud-song-name" title="${this.esc(chart.title)}">${this.esc(chart.title)}</div>
+                </div>
 
-              <div class="hud-track-meta-row">
-                <span class="hud-diff-badge diff-${diffSlug}"><span>${this.esc(chart.difficulty)}</span></span>
-                <span class="hud-song-lv mono">LV.${chart.level}${isPlaytest ? ' • TEST' : ''}</span>
-                <span class="hud-meta-sep" aria-hidden="true"></span>
-                <span id="hud-song-time" class="hud-song-prog-time mono">00:00 / ${totalDurStr}</span>
-              </div>
+                <div class="hud-track-meta-row">
+                  <span class="hud-diff-badge diff-${diffSlug}"><span>${this.esc(chart.difficulty)}</span></span>
+                  <span class="hud-song-lv mono">LV.${chart.level}${settings.mirrorMode ? ' • MIRROR' : ''}${isPlaytest ? ' • TEST' : ''}</span>
+                  <span class="hud-meta-sep" aria-hidden="true"></span>
+                  <span id="hud-song-time" class="hud-song-prog-time mono">00:00 / ${totalDurStr}</span>
+                </div>
 
-              <!-- Integrated Hairline Song Progress Bar embedded cleanly on bottom rail -->
-              <div class="hud-song-prog-track" aria-hidden="true">
-                <div id="hud-song-prog-fill" class="hud-song-prog-fill">
-                  <span class="hud-song-prog-tip"></span>
+                <!-- Integrated Hairline Song Progress Bar (compositor scaleX) -->
+                <div class="hud-song-prog-track" aria-hidden="true">
+                  <div id="hud-song-prog-fill" class="hud-song-prog-fill"></div>
                 </div>
               </div>
+
+              <button id="hud-btn-pause" class="hud-pause-btn" aria-label="Jeda">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <rect x="5.5" y="4" width="4.4" height="16" rx="1"/>
+                  <rect x="14.1" y="4" width="4.4" height="16" rx="1"/>
+                </svg>
+              </button>
             </div>
 
-            <button id="hud-btn-pause" class="hud-pause-btn" aria-label="Jeda">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
-                <rect x="5.5" y="4" width="4.4" height="16" rx="1"/>
-                <rect x="14.1" y="4" width="4.4" height="16" rx="1"/>
-              </svg>
-            </button>
+            <!-- Live High-Refresh FPS & Frame-Time Telemetry Badge -->
+            <div id="hud-fps-badge" class="hud-fps-badge mono ${settings.showFpsCounter ? '' : 'hidden'}" aria-hidden="true">-- FPS</div>
           </div>
         </div>
 
@@ -250,6 +273,8 @@ export class GameplayHUD {
     `;
 
     this.root = container.querySelector('#gameplay-touch-surface') as HTMLElement;
+    this.bgDimEl = container.querySelector('#hud-bg-dim')!;
+    this.fpsBadgeEl = container.querySelector('#hud-fps-badge')!;
     this.scoreZerosEl = container.querySelector('#hud-score-z')!;
     this.scoreValEl = container.querySelector('#hud-score-v')!;
     this.scoreRowEl = container.querySelector('#hud-score-row')!;
@@ -286,19 +311,23 @@ export class GameplayHUD {
     return this.root;
   }
 
-  /**
-   * Aligns the Combo counter horizontally to the exact midpoint between
-   * the 3D note highway's right edge and the right edge of the viewport.
-   */
+  applySettings(settings: UserSettings): void {
+    this.showFastLate = settings.showFastLate;
+    this.showTimingMs = settings.showTimingMs;
+    this.showFpsCounter = settings.showFpsCounter;
+    this.showVisualizer = settings.showVisualizer;
+    this.showFeverAura = settings.showFeverAura;
+    this.bgDimEl.style.opacity = String(settings.backgroundDim);
+    this.fpsBadgeEl.classList.toggle('hidden', !settings.showFpsCounter);
+    this.vizCanvas.classList.toggle('hidden', !settings.showVisualizer);
+    this.feverVignetteEl.classList.toggle('hidden', !settings.showFeverAura);
+  }
+
   setComboAnchorX(normX: number): void {
     const pct = Math.max(77, Math.min(89, normX * 100));
     this.root.style.setProperty('--hud-combo-x', `${pct.toFixed(2)}%`);
   }
 
-  /**
-   * Anchors the Hit Judgment Feedback stage low, right above the 3D Judgment Line,
-   * so incoming notes higher up the runway are never visually obstructed.
-   */
   setJudgeAnchorY(normY: number): void {
     const pct = Math.max(68, Math.min(75, normY * 100));
     this.root.style.setProperty('--hud-judge-y', `${pct.toFixed(2)}%`);
@@ -313,16 +342,22 @@ export class GameplayHUD {
     songTimeMs: number,
     durationMs: number,
     spectrumBars?: Float32Array,
-    beatEnergy = 0
+    _beatEnergy = 0,
+    dt = 1 / 60,
+    perf?: ScenePerfMetrics
   ): void {
-    // 0. Subtle live beat energy variable for breathing metallic rim & glow
-    const beatRounded = Math.round(Math.max(0, Math.min(1, beatEnergy)) * 20) / 20;
-    if (beatRounded !== this.lastBeatRounded) {
-      this.lastBeatRounded = beatRounded;
-      this.root.style.setProperty('--hud-beat', String(beatRounded));
+    // 0. Live FPS & Frame-Time Telemetry Badge (updates only ~4x/sec when value changes)
+    if (this.showFpsCounter && perf && perf.fps > 0) {
+      const fpsText = `${perf.fps} FPS • ${perf.frameTimeMs.toFixed(1)}ms`;
+      if (fpsText !== this.lastFpsText) {
+        this.lastFpsText = fpsText;
+        this.fpsBadgeEl.textContent = fpsText;
+        const tier = perf.fps >= 110 ? 'fps-ultra' : perf.fps >= 55 ? 'fps-smooth' : 'fps-low';
+        this.fpsBadgeEl.className = `hud-fps-badge mono ${tier}`;
+      }
     }
 
-    // 1. 7-Digit Precision Score with muted leading zeros (zero innerHTML allocation)
+    // 1. 7-Digit Precision Score with muted leading zeros (zero reflow via dual-class pulse toggle)
     const scoreStr = String(stats.score).padStart(7, '0');
     if (scoreStr !== this.lastScoreStr) {
       this.lastScoreStr = scoreStr;
@@ -331,33 +366,34 @@ export class GameplayHUD {
       this.scoreZerosEl.textContent = zerosCount > 0 ? '0'.repeat(zerosCount) : '';
       this.scoreValEl.textContent = activeStr;
 
-      this.scoreRowEl.classList.remove('pulse');
-      void this.scoreRowEl.offsetWidth;
-      this.scoreRowEl.classList.add('pulse');
+      this.scoreAnimFlip = !this.scoreAnimFlip;
+      this.scoreRowEl.className = this.scoreAnimFlip
+        ? 'hud-score-row pulse-a'
+        : 'hud-score-row pulse-b';
     }
 
-    // 2. Game Progress percentage + piecewise-linear Rank gauge + Diamond Rank Crest
+    // 2. Game Progress percentage + compositor-only scaleX Rank gauge + Diamond Rank Crest
     const progInt = Math.round(stats.gameProgressPct);
     if (progInt !== this.lastProgInt) {
       this.lastProgInt = progInt;
       this.progPctEl.textContent = `${progInt}%`;
     }
-    const visPct = Math.round(mapProgressToVisualPct(stats.gameProgressPct) * 10) / 10;
-    if (visPct !== this.lastProgVisual) {
-      this.lastProgVisual = visPct;
-      this.progFillEl.style.width = `${visPct}%`;
+    const visRatio = Math.round(mapProgressToVisualPct(stats.gameProgressPct) * 10) / 1000;
+    if (visRatio !== this.lastProgRatio) {
+      this.lastProgRatio = visRatio;
+      this.progFillEl.style.transform = `scaleX(${visRatio})`;
     }
 
     const liveGrade = computeRankGrade(stats.gameProgressPct, false, false);
     if (liveGrade !== this.lastRankGrade) {
       this.lastRankGrade = liveGrade;
       this.rankLetterEl.textContent = liveGrade;
-      this.rankCrestEl.className = `hud-rank-crest ${rankTierClass(liveGrade)}`;
-      void this.rankCrestEl.offsetWidth;
-      this.rankCrestEl.classList.add('rank-up');
+      this.rankAnimFlip = !this.rankAnimFlip;
+      this.rankCrestEl.className = `hud-rank-crest ${rankTierClass(liveGrade)} ${
+        this.rankAnimFlip ? 'rank-up-a' : 'rank-up-b'
+      }`;
     }
 
-    // Highlight Rank tier labels once crossed
     for (let i = 0; i < RANK_MILESTONES.length; i++) {
       const reached = stats.gameProgressPct >= RANK_MILESTONES[i].thresholdPct;
       if (reached !== this.milestoneReached[i]) {
@@ -366,18 +402,18 @@ export class GameplayHUD {
       }
     }
 
-    // 3. Integrated Song Progress clock & hairline rail fill in Top-Right Wing
+    // 3. Integrated Song Progress clock & compositor-only scaleX hairline fill
     const clampedMs = Math.max(0, Math.min(durationMs, songTimeMs));
     const timeStr = `${formatClock(clampedMs)} / ${formatClock(durationMs)}`;
     if (timeStr !== this.lastTimeStr) {
       this.lastTimeStr = timeStr;
       this.songTimeEl.textContent = timeStr;
     }
-    const songPct =
-      Math.round(Math.max(0, Math.min(100, (clampedMs / Math.max(1, durationMs)) * 100)) * 10) / 10;
-    if (songPct !== this.lastSongBarPct) {
-      this.lastSongBarPct = songPct;
-      this.songBarFillEl.style.width = `${songPct}%`;
+    const songRatio =
+      Math.round(Math.max(0, Math.min(1, clampedMs / Math.max(1, durationMs))) * 1000) / 1000;
+    if (songRatio !== this.lastSongBarRatio) {
+      this.lastSongBarRatio = songRatio;
+      this.songBarFillEl.style.transform = `scaleX(${songRatio})`;
     }
 
     // 4. Floating Combo Counter + Combo Fever Edge Aura
@@ -393,53 +429,68 @@ export class GameplayHUD {
       const tier = stats.combo >= 100 ? 3 : stats.combo >= 50 ? 2 : stats.combo >= 25 ? 1 : 0;
       if (tier !== this.lastComboTier) {
         this.lastComboTier = tier;
-        this.comboWrapEl.classList.remove('tier-0', 'tier-1', 'tier-2', 'tier-3');
-        this.comboWrapEl.classList.add(`tier-${tier}`);
-        this.feverVignetteEl.className = `hud-fever-vignette tier-${tier}`;
+        this.comboWrapEl.className = `hud-floating-combo tier-${tier}`;
+        if (this.showFeverAura) {
+          this.feverVignetteEl.className = `hud-fever-vignette tier-${tier}`;
+        }
       }
     }
 
-    // 5. Micro Real-Time Audio Visualizer Spectrum Strip
-    if (spectrumBars) {
-      this.renderVisualizer(spectrumBars);
+    // 5. Micro Real-Time Audio Visualizer Spectrum Strip (throttled ~30Hz by GameController)
+    if (this.showVisualizer && spectrumBars) {
+      this.renderVisualizer(spectrumBars, dt);
     }
   }
 
+  /**
+   * Zero-reflow judgment popup using dual-keyframe CSS class alternation (0 offsetWidth reads!).
+   */
   showJudgment(ev: JudgmentEvent): void {
     const displayWord = ev.grade === 'PERFECT' ? 'PERFECT!' : ev.grade;
 
+    this.judgeAnimFlip = !this.judgeAnimFlip;
     this.judgeWordEl.textContent = displayWord;
-    this.judgeWordEl.className = `hud-judge-word ${ev.grade}`;
-    void this.judgeWordEl.offsetWidth;
-    this.judgeWordEl.classList.add('pop');
+    this.judgeWordEl.className = `hud-judge-word ${ev.grade} ${
+      this.judgeAnimFlip ? 'pop-a' : 'pop-b'
+    }`;
 
     // Prismatic light-slash + 4-point star burst for PERFECT!, clean cyan flare for GREAT
-    this.judgeSparklesEl.className = 'hud-judge-sparkles';
     if (ev.grade === 'PERFECT' || ev.grade === 'GREAT') {
-      void this.judgeSparklesEl.offsetWidth;
-      this.judgeSparklesEl.classList.add('active', `grade-${ev.grade.toLowerCase()}`);
+      this.sparkleAnimFlip = !this.sparkleAnimFlip;
+      this.judgeSparklesEl.className = `hud-judge-sparkles grade-${ev.grade.toLowerCase()} ${
+        this.sparkleAnimFlip ? 'active-a' : 'active-b'
+      }`;
+    } else {
+      this.judgeSparklesEl.className = 'hud-judge-sparkles';
     }
 
-    // Snappy combo scale-bounce animation
+    // Snappy zero-reflow combo scale-bounce animation
     if (ev.combo > 0) {
-      this.comboNumEl.classList.remove('bounce');
-      void this.comboNumEl.offsetWidth;
-      this.comboNumEl.classList.add('bounce');
+      this.comboAnimFlip = !this.comboAnimFlip;
+      this.comboNumEl.className = this.comboAnimFlip
+        ? 'hud-combo-num bounce-a'
+        : 'hud-combo-num bounce-b';
     }
+
+    const roundedMs = Math.round(ev.deltaMs);
+    const msStr = `${roundedMs >= 0 ? '+' : ''}${roundedMs}ms`;
 
     if (this.showFastLate && ev.bias !== 'EXACT') {
-      this.biasTagEl.textContent = ev.bias;
+      this.biasTagEl.textContent = this.showTimingMs ? `${ev.bias} ${msStr}` : ev.bias;
       this.biasTagEl.className = `hud-bias-tag ${ev.bias}`;
     } else if (ev.phase === 'hold-release' && (ev.grade === 'PERFECT' || ev.grade === 'GREAT')) {
-      this.biasTagEl.textContent = 'RELEASE +1';
+      this.biasTagEl.textContent = this.showTimingMs ? `RELEASE ${msStr}` : 'RELEASE +1';
       this.biasTagEl.className = 'hud-bias-tag RELEASE';
+    } else if (this.showTimingMs && ev.grade !== 'MISS') {
+      this.biasTagEl.textContent = msStr;
+      this.biasTagEl.className = 'hud-bias-tag EXACT';
     } else {
       this.biasTagEl.textContent = '';
       this.biasTagEl.className = 'hud-bias-tag';
     }
   }
 
-  private renderVisualizer(bars: Float32Array): void {
+  private renderVisualizer(bars: Float32Array, dt: number): void {
     const ctx = this.vizCtx;
     const w = this.vizCanvas.width;
     const h = this.vizCanvas.height;
@@ -448,11 +499,12 @@ export class GameplayHUD {
     const n = Math.min(12, bars.length);
     const gap = 1.6;
     const barW = Math.max(2, (w - gap * (n - 1)) / n);
+    const peakDecay = 1.65 * Math.max(0.016, dt);
 
     for (let i = 0; i < n; i++) {
       const srcIdx = Math.floor((i / n) * bars.length);
       const amp = Math.max(0.12, Math.min(1, bars[srcIdx]));
-      this.vizPeaks[i] = Math.max(amp, this.vizPeaks[i] - 0.028);
+      this.vizPeaks[i] = Math.max(amp, this.vizPeaks[i] - peakDecay);
 
       const barH = Math.max(2, amp * (h - 3));
       const x = i * (barW + gap);
@@ -461,7 +513,6 @@ export class GameplayHUD {
       ctx.fillStyle = this.vizGradient;
       ctx.fillRect(x, y, barW, barH);
 
-      // Crisp floating peak-hold tick
       const peakY = Math.max(0.5, h - Math.max(2.5, this.vizPeaks[i] * (h - 3)) - 1.6);
       ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
       ctx.fillRect(x, peakY, barW, 1.2);
