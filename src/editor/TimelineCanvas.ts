@@ -1,6 +1,20 @@
 import type { ChartNote, LaneIndex, SlidePoint } from '../types/chart';
-import type { EditorTool, SnapDivision, WaveformData } from '../types/editor';
+import type {
+  ClipboardPayload,
+  EditorTool,
+  PasteMode,
+  SelectionFilter,
+  SelectionMode,
+  SnapDivision,
+  WaveformData,
+} from '../types/editor';
 import type { EditorStateStore } from './EditorStateStore';
+
+export interface PastePreviewPayload {
+  clipboard: ClipboardPayload;
+  targetMs: number;
+  mode: PasteMode;
+}
 
 export interface TimelineCallbacks {
   onPlayheadScrub: (timeMs: number) => void;
@@ -8,6 +22,8 @@ export interface TimelineCallbacks {
   onScrubEnd?: (timeMs: number) => void;
   onZoomChange?: (zoomPct: number) => void;
   onStatusHint: (text: string) => void;
+  onPendingAnchorChange?: (anchorMs: number | null) => void;
+  getPastePreview?: () => PastePreviewPayload | null;
 }
 
 export const TIMELINE_BASE_PX_PER_SEC = 180;
@@ -81,8 +97,11 @@ function formatShortTime(ms: number): string {
  * High-DPI 4-Lane Vertical Touch Timeline Canvas for Horizon Pulse Track Editor.
  * - ResizeObserver + visualViewport + per-render size guard completely eliminate squished
  *   canvas distortion when returning from 3D Playtest or changing mobile orientation
- * - Exact 1:1 pointer-captured Scrubber Rail with active viewport box & live floating timecode pill
+ * - Exact 1:1 pointer-captured Scrubber Rail with active viewport box, Range minimap band,
+ *   and live floating timecode pill
  * - Clean percentage zoom ladder (40%..300%), 2-finger pinch-to-zoom & 2-finger scroll in any tool
+ * - Single, Multi (touch toggle + Marquee box), and Range A–B (direct sweep, 2-tap A→B,
+ *   draggable A/B handles, paste ghost preview)
  * - Direct dual-end Hold handle resizing (head & tail), Slide waypoint dragging, anti-micro-hold
  *   guard, multi-note group move with atomic Undo, hover ghost preview, and overlap conflict badges
  */
@@ -100,7 +119,9 @@ export class TimelineCanvas {
   private zoomPct = 100;
   private pxPerSec = TIMELINE_BASE_PX_PER_SEC;
   private playheadMs = 0;
-  private multiSelectMode = false;
+  private selectionMode: SelectionMode = 'single';
+  private selectionFilter: SelectionFilter = { noteType: 'all' };
+  private pendingRangeAnchorMs: number | null = null;
 
   // Layout geometry (always synchronized to actual CSS box)
   private width = 400;
@@ -127,10 +148,14 @@ export class TimelineCanvas {
     | 'draw-hold'
     | 'draw-slide'
     | 'drag-handle'
+    | 'drag-range-handle'
+    | 'draw-range'
+    | 'marquee'
     | 'move-note'
     | 'erase' = 'none';
   private panStartY = 0;
   private panStartMs = 0;
+  private pointerDownX = 0;
   private pointerDownY = 0;
   private scrubThumbY = 0;
 
@@ -140,6 +165,19 @@ export class TimelineCanvas {
   private draftCurrentMs = 0;
   private holdDragged = false;
   private draftSlidePoints: SlidePoint[] = [];
+
+  // Range A–B & Marquee interactive draft state
+  private dragRangeEdge: 'start' | 'end' = 'start';
+  private draftRangeStartMs = 0;
+  private draftRangeCurrentMs = 0;
+  private rangeDragged = false;
+  private marqueeStartX = 0;
+  private marqueeStartY = 0;
+  private marqueeCurrentX = 0;
+  private marqueeCurrentY = 0;
+  private marqueeStartMs = 0;
+  private marqueeCurrentMs = 0;
+  private marqueeDragged = false;
 
   // Handle & group move drag state
   private dragNoteId: string | null = null;
@@ -218,7 +256,47 @@ export class TimelineCanvas {
   }
 
   setMultiSelectMode(enabled: boolean): void {
-    this.multiSelectMode = enabled;
+    this.setSelectionMode(enabled ? 'multi' : 'single');
+  }
+
+  setSelectionMode(mode: SelectionMode): void {
+    if (this.selectionMode === mode) return;
+    this.selectionMode = mode;
+    if (mode !== 'range' && this.pendingRangeAnchorMs !== null) {
+      this.pendingRangeAnchorMs = null;
+      this.cb.onPendingAnchorChange?.(null);
+    }
+    this.render();
+  }
+
+  getSelectionMode(): SelectionMode {
+    return this.selectionMode;
+  }
+
+  setSelectionFilter(filter: SelectionFilter): void {
+    this.selectionFilter = {
+      lanes: filter.lanes ? [...filter.lanes] : undefined,
+      noteType: filter.noteType ?? 'all',
+    };
+    this.render();
+  }
+
+  setPendingRangeAnchor(anchorMs: number | null): void {
+    this.pendingRangeAnchorMs = anchorMs;
+    this.cb.onPendingAnchorChange?.(anchorMs);
+    this.render();
+  }
+
+  getPendingRangeAnchor(): number | null {
+    return this.pendingRangeAnchorMs;
+  }
+
+  getVisibleTimeBounds(): { minMs: number; maxMs: number } {
+    const dur = Math.max(1000, this.store.getChart().durationMs);
+    return {
+      minMs: Math.max(0, Math.round(this.yToTime(this.height))),
+      maxMs: Math.min(dur, Math.round(this.yToTime(0))),
+    };
   }
 
   setZoomPct(pct: number): void {
@@ -551,7 +629,11 @@ export class TimelineCanvas {
       }
     }
 
-    // 7. Live Draft Preview while drawing Hold / Slide
+    // 6.5 Active Range Band (A–B), Pending Anchor Marker, & Paste Ghost Preview
+    this.drawActiveRangeOverlay(ctx, left, trackW, laneW, beatMs);
+    this.drawPasteGhostPreview(ctx, left, trackW, laneW);
+
+    // 7. Live Draft Preview while drawing Hold / Slide / Range / Marquee
     if (this.gestureMode === 'draw-hold') {
       const startMs = Math.min(this.draftStartMs, this.draftCurrentMs);
       const endMs = Math.max(this.draftStartMs, this.draftCurrentMs);
@@ -589,6 +671,60 @@ export class TimelineCanvas {
         Math.max(22, this.timeToY(last.timeMs) - 22),
         `Slide ${beats.toFixed(2)} Beat`
       );
+    } else if (this.gestureMode === 'draw-range' && this.rangeDragged) {
+      const sMs = Math.min(this.draftRangeStartMs, this.draftRangeCurrentMs);
+      const eMs = Math.max(this.draftRangeStartMs, this.draftRangeCurrentMs);
+      const yBot = this.timeToY(sMs);
+      const yTop = this.timeToY(eMs);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
+      ctx.fillRect(left, yTop, trackW, Math.max(2, yBot - yTop));
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(left + 0.5, yTop, trackW - 1, Math.max(2, yBot - yTop));
+      ctx.setLineDash([]);
+      const previewCount = this.store.getNotesInRange(
+        { startMs: sMs, endMs: eMs, lanes: this.selectionFilter.lanes },
+        this.selectionFilter.noteType ?? 'all'
+      ).length;
+      const bars = Math.max(0, (eMs - sMs) / (beatMs * 4));
+      this.drawFloatingPill(
+        ctx,
+        left + trackW * 0.5,
+        Math.max(22, yTop - 16),
+        `${this.store.formatBarBeat(sMs)}–${this.store.formatBarBeat(eMs)} · ${bars.toFixed(1)} Bar · ${previewCount} Note`
+      );
+    } else if (this.gestureMode === 'marquee' && this.marqueeDragged) {
+      const x0 = Math.min(this.marqueeStartX, this.marqueeCurrentX);
+      const x1 = Math.max(this.marqueeStartX, this.marqueeCurrentX);
+      const y0 = Math.min(this.marqueeStartY, this.marqueeCurrentY);
+      const y1 = Math.max(this.marqueeStartY, this.marqueeCurrentY);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.fillRect(x0, y0, Math.max(2, x1 - x0), Math.max(2, y1 - y0));
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(x0, y0, Math.max(2, x1 - x0), Math.max(2, y1 - y0));
+      ctx.setLineDash([]);
+      const minL = Math.max(0, Math.min(3, Math.floor(((x0 - left) / trackW) * 4)));
+      const maxL = Math.max(0, Math.min(3, Math.floor(((x1 - left) / trackW) * 4)));
+      const sMs = Math.min(this.marqueeStartMs, this.marqueeCurrentMs);
+      const eMs = Math.max(this.marqueeStartMs, this.marqueeCurrentMs);
+      const filterLanes = this.selectionFilter.lanes;
+      const filterType = this.selectionFilter.noteType ?? 'all';
+      let hitCount = 0;
+      for (const n of chart.notes) {
+        if (filterType !== 'all' && n.type !== filterType) continue;
+        if (filterLanes && filterLanes.length > 0 && filterLanes.length < 4 && !filterLanes.includes(n.lane)) continue;
+        const end = n.endTimeMs ?? n.timeMs;
+        const overlapsTime = end >= sMs - 1 && n.timeMs <= eMs + 1;
+        const inLane =
+          n.type === 'slide' && n.points && n.points.length >= 2
+            ? n.points.some((p) => p.lane >= minL && p.lane <= maxL && p.timeMs >= sMs - 1 && p.timeMs <= eMs + 1)
+            : n.lane >= minL && n.lane <= maxL;
+        if (overlapsTime && inLane) hitCount++;
+      }
+      this.drawFloatingPill(ctx, (x0 + x1) * 0.5, Math.max(20, y0 - 16), `Marquee · ${hitCount} Note`);
     }
 
     // 8. Playhead / Perfect Judgment Line
@@ -625,6 +761,183 @@ export class TimelineCanvas {
     this.drawScrubberRail(ctx, chart, minVisibleMs, maxVisibleMs);
   }
 
+  private drawActiveRangeOverlay(
+    ctx: CanvasRenderingContext2D,
+    left: number,
+    trackW: number,
+    laneW: number,
+    beatMs: number
+  ): void {
+    const activeRange = this.store.getRange();
+    if (activeRange && activeRange.endMs > activeRange.startMs) {
+      const yBot = this.timeToY(activeRange.startMs);
+      const yTop = this.timeToY(activeRange.endMs);
+
+      if (yBot >= -24 && yTop <= this.height + 24) {
+        const drawTop = Math.max(-2, yTop);
+        const drawBot = Math.min(this.height + 2, yBot);
+        const bandH = Math.max(2, drawBot - drawTop);
+
+        // Respect optional lane filter visually so users see exactly which lanes are targeted
+        if (activeRange.lanes && activeRange.lanes.length > 0 && activeRange.lanes.length < 4) {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+          for (const l of activeRange.lanes) {
+            ctx.fillRect(left + l * laneW, drawTop, laneW, bandH);
+          }
+          ctx.fillStyle = 'rgba(7, 15, 25, 0.24)';
+          for (let l = 0; l < 4; l++) {
+            if (!activeRange.lanes.includes(l as LaneIndex)) {
+              ctx.fillRect(left + l * laneW, drawTop, laneW, bandH);
+            }
+          }
+        } else {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.13)';
+          ctx.fillRect(left, drawTop, trackW, bandH);
+        }
+
+        // Subtle side glow brackets
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
+        ctx.fillRect(left, drawTop, 2.5, bandH);
+        ctx.fillRect(left + trackW - 2.5, drawTop, 2.5, bandH);
+
+        // Bottom edge: A (Start) handle in emerald-cyan
+        if (yBot >= -18 && yBot <= this.height + 18) {
+          ctx.strokeStyle = '#2dd4bf';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(left, yBot);
+          ctx.lineTo(left + trackW, yBot);
+          ctx.stroke();
+
+          ctx.fillStyle = '#0f766e';
+          ctx.strokeStyle = '#5eead4';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(left + 4, yBot - 9, 44, 18, 5);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.font = '800 9.5px "JetBrains Mono", monospace';
+          ctx.fillStyle = '#f0fdfa';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('A ▾', left + 26, yBot + 0.5);
+        }
+
+        // Top edge: B (End) handle in amber-cyan
+        if (yTop >= -18 && yTop <= this.height + 18) {
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(left, yTop);
+          ctx.lineTo(left + trackW, yTop);
+          ctx.stroke();
+
+          ctx.fillStyle = '#92400e';
+          ctx.strokeStyle = '#fde68a';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(left + 4, yTop - 9, 44, 18, 5);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.font = '800 9.5px "JetBrains Mono", monospace';
+          ctx.fillStyle = '#fffbeb';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('B ▴', left + 26, yTop + 0.5);
+        }
+
+        // Compact range summary pill near top boundary
+        const selCount = this.store.getSelectedIds().size;
+        const bars = (activeRange.endMs - activeRange.startMs) / (beatMs * 4);
+        const pillY = Math.max(18, Math.min(this.height - 34, yTop >= 24 ? yTop - 16 : yTop + 20));
+        this.drawFloatingPill(
+          ctx,
+          left + trackW * 0.5 + 16,
+          pillY,
+          `${this.store.formatBarBeat(activeRange.startMs)}–${this.store.formatBarBeat(activeRange.endMs)} · ${bars.toFixed(1)} Bar · ${selCount} Note`
+        );
+      }
+    }
+
+    // Pending 2-tap Range Anchor (A)
+    if (this.pendingRangeAnchorMs !== null) {
+      const ay = this.timeToY(this.pendingRangeAnchorMs);
+      if (ay >= -16 && ay <= this.height + 16) {
+        ctx.strokeStyle = '#2dd4bf';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(left, ay);
+        ctx.lineTo(left + trackW, ay);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        this.drawFloatingPill(
+          ctx,
+          left + trackW * 0.5,
+          Math.max(20, ay - 16),
+          `AWAL (A) · ${this.store.formatBarBeat(this.pendingRangeAnchorMs)} — Ketuk titik B`
+        );
+      }
+    }
+  }
+
+  private drawPasteGhostPreview(
+    ctx: CanvasRenderingContext2D,
+    left: number,
+    trackW: number,
+    laneW: number
+  ): void {
+    const preview = this.cb.getPastePreview?.();
+    if (!preview || preview.clipboard.notes.length === 0) return;
+    if (this.gestureMode === 'draw-hold' || this.gestureMode === 'draw-slide' || this.gestureMode === 'draw-range') {
+      return;
+    }
+
+    const { clipboard, targetMs, mode } = preview;
+    const dur = Math.max(1000, this.store.getChart().durationMs);
+    const delta = Math.round(targetMs - clipboard.anchorMs);
+    const isOverwrite = mode === 'overwrite-range';
+
+    ctx.save();
+    if (clipboard.spanMs > 0) {
+      const yBot = this.timeToY(targetMs);
+      const yTop = this.timeToY(Math.min(dur, targetMs + clipboard.spanMs));
+      if (yBot >= -20 && yTop <= this.height + 20) {
+        ctx.fillStyle = isOverwrite ? 'rgba(251, 113, 133, 0.08)' : 'rgba(56, 189, 248, 0.05)';
+        ctx.fillRect(left, yTop, trackW, Math.max(2, yBot - yTop));
+        ctx.strokeStyle = isOverwrite ? 'rgba(251, 113, 133, 0.45)' : 'rgba(125, 211, 252, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 4]);
+        ctx.strokeRect(left + 1, yTop, trackW - 2, Math.max(2, yBot - yTop));
+        ctx.setLineDash([]);
+      }
+    }
+
+    ctx.globalAlpha = 0.28;
+    const tint = isOverwrite ? '#fda4af' : '#7dd3fc';
+    const maxPreview = Math.min(clipboard.notes.length, 48);
+    for (let i = 0; i < maxPreview; i++) {
+      const orig = clipboard.notes[i];
+      const t = orig.timeMs + delta;
+      if (t < 0 || t > dur) continue;
+      const y0 = this.timeToY(t);
+      if (y0 < -20 || y0 > this.height + 20) continue;
+      const cx = this.laneCenterX(orig.lane);
+      const w = laneW * 0.72;
+      ctx.fillStyle = tint;
+      if (orig.type === 'hold' && orig.endTimeMs !== undefined) {
+        const y1 = this.timeToY(Math.min(dur, orig.endTimeMs + delta));
+        ctx.fillRect(cx - w * 0.3, y1, w * 0.6, Math.max(6, y0 - y1));
+      }
+      ctx.beginPath();
+      ctx.roundRect(cx - w * 0.5, y0 - 4.5, w, 9, 3);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   private drawScrubberRail(
     ctx: CanvasRenderingContext2D,
     chart: { durationMs: number; notes: ChartNote[] },
@@ -653,6 +966,20 @@ export class TimelineCanvas {
     ctx.beginPath();
     ctx.roundRect(railCenterX - grooveW * 0.5, pad, grooveW, trackH, 4);
     ctx.fill();
+
+    // Minimap Active Range Band Indicator on Scrubber Rail
+    const activeRange = this.store.getRange();
+    if (activeRange && activeRange.endMs > activeRange.startMs) {
+      const rTopY = scrubberTimeToY(Math.min(dur, activeRange.endMs), dur, this.height, pad);
+      const rBotY = scrubberTimeToY(Math.max(0, activeRange.startMs), dur, this.height, pad);
+      ctx.fillStyle = 'rgba(45, 212, 191, 0.38)';
+      ctx.strokeStyle = 'rgba(94, 234, 212, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(railCenterX - 6, rTopY, 12, Math.max(4, rBotY - rTopY), 3);
+      ctx.fill();
+      ctx.stroke();
+    }
 
     // Active viewport window indicator on rail
     const visTopY = scrubberTimeToY(Math.min(dur, maxVisibleMs), dur, this.height, pad);
@@ -956,6 +1283,26 @@ export class TimelineCanvas {
     return null;
   }
 
+  private hitTestRangeHandle(x: number, y: number): 'start' | 'end' | null {
+    const range = this.store.getRange();
+    if (!range || range.endMs <= range.startMs) return null;
+    const left = this.getTrackLeft();
+    const right = left + this.getTrackWidth();
+    if (x < left - 4 || x > right + 4) return null;
+
+    const yBot = this.timeToY(range.startMs);
+    const yTop = this.timeToY(range.endMs);
+    const hitPillX = x <= left + 56;
+    const distBot = Math.abs(y - yBot);
+    const distTop = Math.abs(y - yTop);
+    const tolStart = hitPillX ? 18 : 10;
+    const tolEnd = hitPillX ? 18 : 10;
+
+    if (distBot <= tolStart && distBot <= distTop) return 'start';
+    if (distTop <= tolEnd) return 'end';
+    return null;
+  }
+
   private startPinchPan(): void {
     const pts = Array.from(this.activePointers.values());
     if (pts.length < 2) return;
@@ -966,6 +1313,8 @@ export class TimelineCanvas {
     this.draftSlidePoints = [];
     this.dragNoteId = null;
     this.dragMutated = false;
+    this.rangeDragged = false;
+    this.marqueeDragged = false;
 
     this.gestureMode = 'pinch-pan';
     this.pinchStartDist = Math.max(24, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
@@ -989,6 +1338,7 @@ export class TimelineCanvas {
     if (this.activePointers.size > 2) return;
 
     this.activePointerId = e.pointerId;
+    this.pointerDownX = x;
     this.pointerDownY = y;
     this.dragMutated = false;
 
@@ -1027,8 +1377,29 @@ export class TimelineCanvas {
       return;
     }
 
-    // 4. Direct handle resize (Hold head/tail or Slide waypoint) works seamlessly in Tap / Hold / Slide / Select!
-    if (this.tool === 'select' || this.tool === 'hold' || this.tool === 'slide' || this.tool === 'tap') {
+    // 3.5 Active Range A/B handle resizing (always available when a range band is visible)
+    if (this.tool === 'select') {
+      const rangeEdge = this.hitTestRangeHandle(x, y);
+      if (rangeEdge) {
+        const range = this.store.getRange();
+        if (range) {
+          this.gestureMode = 'drag-range-handle';
+          this.dragRangeEdge = rangeEdge;
+          this.draftRangeStartMs = range.startMs;
+          this.draftRangeCurrentMs = range.endMs;
+          return;
+        }
+      }
+    }
+
+    // 4. Direct note handle resize (Hold head/tail or Slide waypoint)
+    // Skip in range mode so dragging always sweeps the A–B range cleanly.
+    if (
+      this.tool === 'hold' ||
+      this.tool === 'slide' ||
+      this.tool === 'tap' ||
+      (this.tool === 'select' && this.selectionMode !== 'range')
+    ) {
       const handle = this.hitTestHandle(x, y);
       if (handle) {
         this.gestureMode = 'drag-handle';
@@ -1040,12 +1411,22 @@ export class TimelineCanvas {
       }
     }
 
-    // 5. Select tool: tap note to select & drag group, or drag empty space to pan timeline
+    // 5. Select tool: dispatch strictly by Single / Multi / Range selectionMode
     if (this.tool === 'select') {
+      if (this.selectionMode === 'range') {
+        this.gestureMode = 'draw-range';
+        this.draftRangeStartMs = snappedMs;
+        this.draftRangeCurrentMs = snappedMs;
+        this.rangeDragged = false;
+        this.render();
+        return;
+      }
+
       const hit = this.hitTestNote(x, y);
+      const isMulti = this.selectionMode === 'multi' || e.shiftKey || e.ctrlKey || e.metaKey;
+
       if (hit) {
-        const additive = e.shiftKey || e.ctrlKey || e.metaKey || this.multiSelectMode;
-        if (additive) {
+        if (isMulti) {
           this.store.toggleSelect(hit.id);
           if (!this.store.getSelectedIds().has(hit.id)) {
             this.gestureMode = 'none';
@@ -1068,13 +1449,29 @@ export class TimelineCanvas {
           });
         }
         this.store.beginGestureUndo();
-      } else {
-        this.store.clearSelection();
-        this.gestureMode = 'pan';
-        this.panStartY = y;
-        this.panStartMs = this.playheadMs;
-        this.cb.onScrubStart?.();
+        return;
       }
+
+      // Empty track area in Multi mode -> Marquee box selection (preserves existing selection)
+      if (isMulti) {
+        this.gestureMode = 'marquee';
+        this.marqueeStartX = x;
+        this.marqueeStartY = y;
+        this.marqueeCurrentX = x;
+        this.marqueeCurrentY = y;
+        this.marqueeStartMs = snappedMs;
+        this.marqueeCurrentMs = snappedMs;
+        this.marqueeDragged = false;
+        this.render();
+        return;
+      }
+
+      // Empty track area in Single mode -> clear selection & pan timeline smoothly
+      this.store.clearSelection();
+      this.gestureMode = 'pan';
+      this.panStartY = y;
+      this.panStartMs = this.playheadMs;
+      this.cb.onScrubStart?.();
       return;
     }
 
@@ -1192,6 +1589,50 @@ export class TimelineCanvas {
     const lane = this.xToLane(x);
     const snappedMs = this.store.snapMs(this.yToTime(y), this.snap);
 
+    if (this.gestureMode === 'drag-range-handle') {
+      const existing = this.store.getRange();
+      if (!existing) return;
+      const minSpan = Math.max(40, Math.round(this.store.getBeatMs() / (this.snap === 0 ? 4 : this.snap)));
+      if (this.dragRangeEdge === 'start') {
+        const nextStart = Math.min(existing.endMs - minSpan, snappedMs);
+        this.store.setRange(nextStart, existing.endMs, this.selectionFilter);
+      } else {
+        const nextEnd = Math.max(existing.startMs + minSpan, snappedMs);
+        this.store.setRange(existing.startMs, nextEnd, this.selectionFilter);
+      }
+      this.render();
+      return;
+    }
+
+    if (this.gestureMode === 'draw-range') {
+      if (!this.rangeDragged && Math.abs(y - this.pointerDownY) >= 8) {
+        this.rangeDragged = true;
+      }
+      if (this.rangeDragged) {
+        this.draftRangeCurrentMs = snappedMs;
+        this.render();
+      }
+      return;
+    }
+
+    if (this.gestureMode === 'marquee') {
+      if (
+        !this.marqueeDragged &&
+        Math.hypot(x - this.pointerDownX, y - this.pointerDownY) >= 8
+      ) {
+        this.marqueeDragged = true;
+      }
+      if (this.marqueeDragged) {
+        const left = this.getTrackLeft();
+        const right = left + this.getTrackWidth();
+        this.marqueeCurrentX = Math.max(left, Math.min(right, x));
+        this.marqueeCurrentY = Math.max(0, Math.min(this.height, y));
+        this.marqueeCurrentMs = this.store.snapMs(this.yToTime(this.marqueeCurrentY), this.snap);
+        this.render();
+      }
+      return;
+    }
+
     if (this.gestureMode === 'draw-hold') {
       if (!this.holdDragged && Math.abs(y - this.pointerDownY) >= 10) {
         this.holdDragged = true;
@@ -1298,6 +1739,62 @@ export class TimelineCanvas {
     } else if (this.gestureMode === 'drag-handle' || this.gestureMode === 'move-note') {
       this.store.endGestureUndo(this.dragMutated);
       this.dragSnapshots.clear();
+    } else if (this.gestureMode === 'draw-range') {
+      if (this.rangeDragged && Math.abs(this.draftRangeCurrentMs - this.draftRangeStartMs) > 10) {
+        this.pendingRangeAnchorMs = null;
+        this.cb.onPendingAnchorChange?.(null);
+        const count = this.store.setRange(
+          this.draftRangeStartMs,
+          this.draftRangeCurrentMs,
+          this.selectionFilter
+        );
+        const s = Math.min(this.draftRangeStartMs, this.draftRangeCurrentMs);
+        const en = Math.max(this.draftRangeStartMs, this.draftRangeCurrentMs);
+        this.cb.onStatusHint(
+          `Rentang ${this.store.formatBarBeat(s)}–${this.store.formatBarBeat(en)} (${count} Note) • Seret handle A/B untuk ubah`
+        );
+      } else {
+        // 2-tap touch-friendly Range A -> B placement!
+        if (this.pendingRangeAnchorMs === null) {
+          this.pendingRangeAnchorMs = this.draftRangeStartMs;
+          this.cb.onPendingAnchorChange?.(this.pendingRangeAnchorMs);
+          this.cb.onStatusHint(
+            `Titik Awal A di ${this.store.formatBarBeat(this.pendingRangeAnchorMs)} — Ketuk titik akhir B pada timeline`
+          );
+        } else {
+          const a = this.pendingRangeAnchorMs;
+          const b = this.draftRangeStartMs;
+          this.pendingRangeAnchorMs = null;
+          this.cb.onPendingAnchorChange?.(null);
+          if (Math.abs(b - a) >= 20) {
+            const count = this.store.setRange(a, b, this.selectionFilter);
+            const s = Math.min(a, b);
+            const en = Math.max(a, b);
+            this.cb.onStatusHint(
+              `Rentang ${this.store.formatBarBeat(s)}–${this.store.formatBarBeat(en)} (${count} Note)`
+            );
+          }
+        }
+      }
+      this.rangeDragged = false;
+    } else if (this.gestureMode === 'marquee') {
+      if (this.marqueeDragged) {
+        const left = this.getTrackLeft();
+        const trackW = this.getTrackWidth();
+        const x0 = Math.min(this.marqueeStartX, this.marqueeCurrentX);
+        const x1 = Math.max(this.marqueeStartX, this.marqueeCurrentX);
+        const minL = Math.max(0, Math.min(3, Math.floor(((x0 - left) / trackW) * 4))) as LaneIndex;
+        const maxL = Math.max(0, Math.min(3, Math.floor(((x1 - left) / trackW) * 4))) as LaneIndex;
+        this.store.selectInBox(
+          this.marqueeStartMs,
+          this.marqueeCurrentMs,
+          minL,
+          maxL,
+          true,
+          this.selectionFilter
+        );
+      }
+      this.marqueeDragged = false;
     } else if (this.gestureMode === 'draw-hold') {
       const start = Math.min(this.draftStartMs, this.draftCurrentMs);
       const end = Math.max(this.draftStartMs, this.draftCurrentMs);

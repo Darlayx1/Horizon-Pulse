@@ -1,10 +1,55 @@
-import type { ChartNote } from './chart';
+import type { ChartNote, LaneIndex, NoteType } from './chart';
 
 export type EditorTool = 'tap' | 'hold' | 'slide' | 'select' | 'erase';
 
 export type SnapDivision = 1 | 2 | 3 | 4 | 6 | 8 | 12 | 16 | 0; // 0 = free
 
 export type EditorTab = 'timing' | 'actions' | 'info';
+
+export type SelectionMode = 'single' | 'multi' | 'range';
+
+export type NoteTypeFilter = 'all' | NoteType;
+
+export type PasteMode = 'safe-merge' | 'overwrite-range';
+
+export interface TimeRange {
+  startMs: number;
+  endMs: number;
+  /** Optional subset of active lanes (undefined or all 4 lanes = L1–L4) */
+  lanes?: LaneIndex[];
+}
+
+export interface SelectionFilter {
+  lanes?: LaneIndex[];
+  noteType?: NoteTypeFilter;
+}
+
+export interface ClipboardPayload {
+  notes: ChartNote[];
+  /**
+   * Time anchor preserved when pasting:
+   * - From Range [A..B]: anchorMs = A (preserves leading rests inside the range)
+   * - From Single/Multi note selection: anchorMs = min(note.timeMs)
+   */
+  anchorMs: number;
+  /** Total span duration (B - A for range, or maxEnd - minStart for discrete notes) */
+  spanMs: number;
+  /** Human-readable origin label (e.g. "Rentang B05.1–B09.1" or "6 Note") */
+  sourceLabel: string;
+  sourceKind: 'copy' | 'cut';
+  lanes?: LaneIndex[];
+}
+
+export interface SelectionSummary {
+  count: number;
+  tapCount: number;
+  holdCount: number;
+  slideCount: number;
+  minMs: number | null;
+  maxMs: number | null;
+  range: TimeRange | null;
+  isAll: boolean;
+}
 
 export type AiEngineMode = 'gemini' | 'local';
 

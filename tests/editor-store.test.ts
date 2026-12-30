@@ -41,9 +41,9 @@ describe('EditorStateStore', () => {
     expect(store.getChart().notes.length).toBe(3);
     expect(store.getChart().totalJudgments).toBe(1 + 2 + 2);
 
-    // Mirror all lanes: 0->3, 1->2, slide 0->3 becomes 3->0
-    store.clearSelection();
-    store.mirrorLanes();
+    // Mirror all lanes explicitly under strict selection scope: 0->3, 1->2, slide 0->3 becomes 3->0
+    expect(store.selectAll()).toBe(3);
+    expect(store.mirrorLanes()).toBe(3);
     const mirrored = store.getChart().notes;
     expect(mirrored[0].lane).toBe(3);
     expect(mirrored[1].lane).toBe(2);
