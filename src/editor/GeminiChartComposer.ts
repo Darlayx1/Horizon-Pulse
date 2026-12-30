@@ -526,6 +526,7 @@ export function parseAndValidateGeminiChart(
   const startBoundaryMs =
     config.scope === 'from-playhead' ? Math.max(0, Math.round(context.playheadMs ?? 0)) : 0;
 
+  const runTag = Date.now().toString(36).slice(-4);
   const converted: ChartNote[] = [];
   for (let i = 0; i < parsed.notes.length; i++) {
     const item = parsed.notes[i];
@@ -537,7 +538,7 @@ export function parseAndValidateGeminiChart(
     if (timeMs < 0 || timeMs >= durationMs - 80) continue;
     if (config.scope === 'from-playhead' && timeMs < startBoundaryMs - 20) continue;
 
-    const id = `gem-${i}-${timeMs}`;
+    const id = `gem-${runTag}-${i}-${timeMs}`;
     if (kind === 'h') {
       const endBeat =
         typeof item.eb === 'number' && Number.isFinite(item.eb) && item.eb > item.b

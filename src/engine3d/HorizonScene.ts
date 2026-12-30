@@ -1219,6 +1219,9 @@ export class HorizonScene {
   };
 
   private updateCameraForViewport(): void {
+    if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+    }
     const aspect = this.camera.aspect;
     this.gameplayCam = computeSekaiCameraParams(aspect);
 
