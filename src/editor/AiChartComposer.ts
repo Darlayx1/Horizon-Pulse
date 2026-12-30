@@ -654,6 +654,10 @@ export function composeAiChartFromFeatures(
   // Seed initial artistic state
   const generated: ChartNote[] = [];
   let idCounter = 1;
+  const runTag = `${Date.now().toString(36).slice(-4)}${Math.floor(rand() * 1296)
+    .toString(36)
+    .padStart(2, '0')}`;
+  const nextAiId = (): string => `ai-${runTag}-${idCounter++}`;
   let prevLane: LaneIndex = clampLane(Math.floor(rand() * 2) + 1);
   let prevPitch = events[0]?.pitchNorm ?? 0.5;
   let prevBeat = -8;
@@ -881,7 +885,7 @@ export function composeAiChartFromFeatures(
           if (clear) {
             const endBeat = (endTimeMs - offsetMs) / beatMs;
             generated.push({
-              id: `ai-${idCounter++}`,
+              id: nextAiId(),
               type: 'slide',
               lane,
               timeMs: ev.timeMs,
@@ -930,7 +934,7 @@ export function composeAiChartFromFeatures(
       if (holdBeats >= 0.5 && endTimeMs >= ev.timeMs + 220) {
         const endBeat = (endTimeMs - offsetMs) / beatMs;
         generated.push({
-          id: `ai-${idCounter++}`,
+          id: nextAiId(),
           type: 'hold',
           lane,
           timeMs: ev.timeMs,
@@ -962,7 +966,7 @@ export function composeAiChartFromFeatures(
           const pairLane = oppLanes.find((l) => !isLaneBusy(l, ev.beat));
           if (pairLane !== undefined) {
             generated.push({
-              id: `ai-${idCounter++}`,
+              id: nextAiId(),
               type: 'tap',
               lane: pairLane,
               timeMs: ev.timeMs,
@@ -995,7 +999,7 @@ export function composeAiChartFromFeatures(
         (isStrongSection && ev.strength >= specialThreshold && (lane === 0 || lane === 3 || config.difficulty === 'expert' || config.difficulty === 'master')));
 
     generated.push({
-      id: `ai-${idCounter++}`,
+      id: nextAiId(),
       type: 'tap',
       lane,
       timeMs: ev.timeMs,
@@ -1025,7 +1029,7 @@ export function composeAiChartFromFeatures(
       const pairLane = oppLanes.find((l) => !isLaneBusy(l, ev.beat));
       if (pairLane !== undefined) {
         generated.push({
-          id: `ai-${idCounter++}`,
+          id: nextAiId(),
           type: 'tap',
           lane: pairLane,
           timeMs: ev.timeMs,
@@ -1176,7 +1180,21 @@ export function enforceErgonomicInvariants(notes: ChartNote[], durationMs: numbe
     accepted.push(n);
   }
 
-  return accepted.sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+  const seenIds = new Set<string>();
+  const deduped = accepted
+    .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane)
+    .map((n, idx) => {
+      let id = typeof n.id === 'string' && n.id.length > 0 ? n.id : `ai-fix-${idx}-${n.timeMs}`;
+      if (seenIds.has(id)) {
+        let s = 2;
+        while (seenIds.has(`${id}#${s}`)) s++;
+        id = `${id}#${s}`;
+      }
+      seenIds.add(id);
+      return id === n.id ? n : { ...n, id };
+    });
+
+  return deduped;
 }
 
 export function computeAiChartStats(notes: ChartNote[], durationMs: number): AiChartStats {

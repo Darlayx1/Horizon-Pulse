@@ -8,29 +8,41 @@ import {
 } from '../types/chart';
 import type { SnapDivision } from '../types/editor';
 
-function cloneChart(c: ChartData): ChartData {
+function cloneNote(n: ChartNote): ChartNote {
   return {
-    ...c,
-    notes: c.notes.map((n) => ({
-      ...n,
-      points: n.points ? n.points.map((p) => ({ ...p })) : undefined,
-    })),
+    ...n,
+    points: n.points ? n.points.map((p) => ({ ...p })) : undefined,
   };
 }
 
+function cloneChart(c: ChartData): ChartData {
+  return {
+    ...c,
+    notes: c.notes.map(cloneNote),
+  };
+}
+
+let uidSeq = 0;
 function uid(): string {
-  return `ed-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  uidSeq = (uidSeq + 1) & 0xffff;
+  return `ed-${Date.now().toString(36)}-${uidSeq.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function clampLane(lane: number): LaneIndex {
+  return Math.max(0, Math.min(3, Math.round(lane))) as LaneIndex;
 }
 
 /**
  * Pure, testable state store for the Horizon Pulse Track Editor.
- * Handles BPM/Offset grid snapping, 50-step Undo/Redo, multi-select, Copy/Paste,
- * Mirror Lanes, Quantize, Shift, and Chart JSON serialization.
+ * Handles BPM/Offset grid snapping, 50-step Undo/Redo (including atomic gesture undo for drags),
+ * multi-select, Copy/Paste, Duplicate, Mirror Lanes, Lane Shift, Special toggle, Quantize,
+ * Time Shift, Same-Lane Overlap Detection/Cleanup, and Chart JSON serialization.
  */
 export class EditorStateStore {
   private chart: ChartData;
   private undoStack: ChartData[] = [];
   private redoStack: ChartData[] = [];
+  private gestureUndoSnapshot: ChartData | null = null;
   private selectedIds = new Set<string>();
   private clipboard: ChartNote[] = [];
   private dirty = false;
@@ -57,7 +69,72 @@ export class EditorStateStore {
     this.dirty = true;
   }
 
+  /**
+   * Captures a single Undo snapshot before a continuous drag/resize gesture begins.
+   * Call `endGestureUndo(didMutate)` on pointerup to commit it atomically.
+   */
+  beginGestureUndo(): void {
+    this.gestureUndoSnapshot = cloneChart(this.chart);
+  }
+
+  endGestureUndo(didMutate: boolean): void {
+    if (didMutate && this.gestureUndoSnapshot) {
+      this.undoStack.push(this.gestureUndoSnapshot);
+      if (this.undoStack.length > 50) this.undoStack.shift();
+      this.redoStack = [];
+      this.dirty = true;
+      this.emit();
+    }
+    this.gestureUndoSnapshot = null;
+  }
+
   private normalizeChart(): void {
+    const dur = Math.max(1000, this.chart.durationMs || 60000);
+    const seenIds = new Set<string>();
+
+    for (let i = 0; i < this.chart.notes.length; i++) {
+      const n = this.chart.notes[i];
+      if (!n.id || seenIds.has(n.id)) {
+        n.id = uid();
+      }
+      seenIds.add(n.id);
+      n.lane = clampLane(n.lane);
+      n.timeMs = Math.max(0, Math.min(dur, Math.round(n.timeMs)));
+
+      if (n.type === 'hold') {
+        const minEnd = Math.min(dur, n.timeMs + 100);
+        const rawEnd = n.endTimeMs ?? n.timeMs + 300;
+        n.endTimeMs = Math.max(minEnd, Math.min(dur, Math.round(rawEnd)));
+      } else if (n.type === 'slide') {
+        if (!n.points || n.points.length < 2) {
+          n.points = [
+            { timeMs: n.timeMs, lane: n.lane },
+            {
+              timeMs: Math.min(dur, Math.max(n.timeMs + 160, Math.round(n.endTimeMs ?? n.timeMs + 400))),
+              lane: (n.lane < 3 ? n.lane + 1 : n.lane - 1) as LaneIndex,
+            },
+          ];
+        } else {
+          for (const p of n.points) {
+            p.lane = clampLane(p.lane);
+            p.timeMs = Math.max(0, Math.min(dur, Math.round(p.timeMs)));
+          }
+          n.points.sort((a, b) => a.timeMs - b.timeMs);
+          for (let k = 1; k < n.points.length; k++) {
+            if (n.points[k].timeMs <= n.points[k - 1].timeMs + 40) {
+              n.points[k].timeMs = Math.min(dur, n.points[k - 1].timeMs + 60);
+            }
+          }
+        }
+        n.lane = n.points[0].lane;
+        n.timeMs = n.points[0].timeMs;
+        n.endTimeMs = n.points[n.points.length - 1].timeMs;
+      } else {
+        n.endTimeMs = undefined;
+        n.points = undefined;
+      }
+    }
+
     this.chart.notes.sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
     this.chart.totalJudgments = computeTotalJudgments(this.chart.notes);
   }
@@ -189,15 +266,28 @@ export class EditorStateStore {
     this.emit();
   }
 
-  // --- Note Mutations ---
+  // --- Note Mutations (with automatic same-lane overlap protection) ---
 
-  addTapNote(lane: LaneIndex, timeMs: number): ChartNote {
+  addTapNote(lane: LaneIndex, timeMs: number, special?: boolean): ChartNote {
+    const t = Math.max(0, Math.min(this.chart.durationMs, Math.round(timeMs)));
     this.pushUndo();
-    // Avoid exact duplicate on same lane within 25ms
-    this.chart.notes = this.chart.notes.filter(
-      (n) => !(n.lane === lane && Math.abs(n.timeMs - timeMs) < 25)
-    );
-    const note: ChartNote = { id: uid(), type: 'tap', lane, timeMs: Math.round(timeMs) };
+    // Prevent phantom overlaps: remove any note on the same lane within ±25ms
+    // or any Hold note whose sustain body spans across `t` on this same lane.
+    this.chart.notes = this.chart.notes.filter((n) => {
+      if (n.lane !== lane) return true;
+      if (Math.abs(n.timeMs - t) < 25) return false;
+      if (n.type === 'hold' && n.endTimeMs !== undefined && t >= n.timeMs - 25 && t <= n.endTimeMs + 25) {
+        return false;
+      }
+      return true;
+    });
+    const note: ChartNote = {
+      id: uid(),
+      type: 'tap',
+      lane,
+      timeMs: t,
+      ...(special !== undefined ? { special } : {}),
+    };
     this.chart.notes.push(note);
     this.normalizeChart();
     this.selectedIds = new Set([note.id]);
@@ -206,16 +296,25 @@ export class EditorStateStore {
   }
 
   addHoldNote(lane: LaneIndex, timeMs: number, endTimeMs: number): ChartNote {
-    const start = Math.round(Math.min(timeMs, endTimeMs));
+    const start = Math.max(0, Math.min(this.chart.durationMs, Math.round(Math.min(timeMs, endTimeMs))));
     const minLen = Math.max(140, Math.round(this.getBeatMs() * 0.25));
-    const end = Math.round(Math.max(start + minLen, Math.max(timeMs, endTimeMs)));
+    const end = Math.min(
+      this.chart.durationMs,
+      Math.round(Math.max(start + minLen, Math.max(timeMs, endTimeMs)))
+    );
     this.pushUndo();
+    // Clear any same-lane notes overlapping [start - 25 .. end + 25] so holds are always cleanly hittable
+    this.chart.notes = this.chart.notes.filter((n) => {
+      if (n.lane !== lane) return true;
+      const nEnd = n.endTimeMs ?? n.timeMs;
+      return nEnd < start - 25 || n.timeMs > end + 25;
+    });
     const note: ChartNote = {
       id: uid(),
       type: 'hold',
       lane,
       timeMs: start,
-      endTimeMs: Math.min(this.chart.durationMs, end),
+      endTimeMs: end,
     };
     this.chart.notes.push(note);
     this.normalizeChart();
@@ -227,7 +326,10 @@ export class EditorStateStore {
   addSlideNote(points: SlidePoint[]): ChartNote {
     const sorted = [...points]
       .sort((a, b) => a.timeMs - b.timeMs)
-      .map((p) => ({ timeMs: Math.round(p.timeMs), lane: p.lane }));
+      .map((p) => ({
+        timeMs: Math.max(0, Math.min(this.chart.durationMs, Math.round(p.timeMs))),
+        lane: clampLane(p.lane),
+      }));
     if (sorted.length < 2) {
       const p0 = sorted[0] ?? { timeMs: 0, lane: 0 as LaneIndex };
       sorted.push({
@@ -235,13 +337,21 @@ export class EditorStateStore {
         lane: (p0.lane < 3 ? p0.lane + 1 : p0.lane - 1) as LaneIndex,
       });
     }
+    const startPt = sorted[0];
+    const endPt = sorted[sorted.length - 1];
     this.pushUndo();
+    // Clear exact start/end same-lane collisions so slide head is never blocked
+    this.chart.notes = this.chart.notes.filter((n) => {
+      if (n.lane === startPt.lane && Math.abs(n.timeMs - startPt.timeMs) < 25) return false;
+      if (n.lane === endPt.lane && Math.abs(n.timeMs - endPt.timeMs) < 25) return false;
+      return true;
+    });
     const note: ChartNote = {
       id: uid(),
       type: 'slide',
-      lane: sorted[0].lane,
-      timeMs: sorted[0].timeMs,
-      endTimeMs: sorted[sorted.length - 1].timeMs,
+      lane: startPt.lane,
+      timeMs: startPt.timeMs,
+      endTimeMs: endPt.timeMs,
       points: sorted,
     };
     this.chart.notes.push(note);
@@ -266,6 +376,49 @@ export class EditorStateStore {
     } else if (current.type === 'hold') {
       const end = Math.max(current.timeMs + 120, current.endTimeMs ?? current.timeMs + 250);
       current.endTimeMs = Math.min(this.chart.durationMs, end);
+    }
+    this.normalizeChart();
+    this.emit();
+  }
+
+  /**
+   * Moves multiple selected notes smoothly from their drag-start snapshots without rounding drift.
+   */
+  moveNotesFromSnapshots(
+    snapshots: ReadonlyMap<string, ChartNote>,
+    deltaMs: number,
+    deltaLane: number
+  ): void {
+    if (snapshots.size === 0) return;
+    const dur = Math.max(1000, this.chart.durationMs);
+    for (const n of this.chart.notes) {
+      const orig = snapshots.get(n.id);
+      if (!orig) continue;
+
+      if (orig.type === 'slide' && orig.points && orig.points.length >= 2) {
+        const minL = Math.min(...orig.points.map((p) => p.lane));
+        const maxL = Math.max(...orig.points.map((p) => p.lane));
+        const clampedLaneShift = Math.max(-minL, Math.min(3 - maxL, deltaLane));
+        const origDur = orig.points[orig.points.length - 1].timeMs - orig.points[0].timeMs;
+        const newStart = Math.max(0, Math.min(dur - Math.max(60, origDur), Math.round(orig.timeMs + deltaMs)));
+        const actualShift = newStart - orig.timeMs;
+        n.points = orig.points.map((p) => ({
+          timeMs: Math.max(0, Math.min(dur, Math.round(p.timeMs + actualShift))),
+          lane: clampLane(p.lane + clampedLaneShift),
+        }));
+        n.lane = n.points[0].lane;
+        n.timeMs = n.points[0].timeMs;
+        n.endTimeMs = n.points[n.points.length - 1].timeMs;
+      } else if (orig.type === 'hold') {
+        const holdDur = Math.max(120, (orig.endTimeMs ?? orig.timeMs + 250) - orig.timeMs);
+        const newStart = Math.max(0, Math.min(dur - holdDur, Math.round(orig.timeMs + deltaMs)));
+        n.timeMs = newStart;
+        n.endTimeMs = Math.min(dur, newStart + holdDur);
+        n.lane = clampLane(orig.lane + deltaLane);
+      } else {
+        n.timeMs = Math.max(0, Math.min(dur, Math.round(orig.timeMs + deltaMs)));
+        n.lane = clampLane(orig.lane + deltaLane);
+      }
     }
     this.normalizeChart();
     this.emit();
@@ -341,6 +494,15 @@ export class EditorStateStore {
     return this.selectedIds;
   }
 
+  getSelectedNotes(): ChartNote[] {
+    if (this.selectedIds.size === 0) return [];
+    return this.chart.notes.filter((n) => this.selectedIds.has(n.id));
+  }
+
+  getClipboardCount(): number {
+    return this.clipboard.length;
+  }
+
   setSelection(ids: string[]): void {
     this.selectedIds = new Set(ids);
     this.emit();
@@ -366,10 +528,8 @@ export class EditorStateStore {
   copySelected(): number {
     const targets = this.chart.notes.filter((n) => this.selectedIds.has(n.id));
     if (targets.length === 0) return 0;
-    this.clipboard = targets.map((n) => ({
-      ...n,
-      points: n.points ? n.points.map((p) => ({ ...p })) : undefined,
-    }));
+    this.clipboard = targets.map(cloneNote);
+    this.emit();
     return this.clipboard.length;
   }
 
@@ -407,6 +567,48 @@ export class EditorStateStore {
   }
 
   /**
+   * Duplicates currently selected notes immediately after the selection span without overlapping.
+   */
+  duplicateSelected(gapMs?: number): number {
+    const targets = this.getSelectedNotes();
+    if (targets.length === 0) return 0;
+    const minStart = Math.min(...targets.map((n) => n.timeMs));
+    const maxEnd = Math.max(...targets.map((n) => n.endTimeMs ?? n.timeMs));
+    const step = Math.max(60, Math.round(gapMs ?? this.getBeatMs()));
+    const delta = Math.round(maxEnd - minStart + step);
+    const dur = Math.max(1000, this.chart.durationMs);
+
+    this.pushUndo();
+    const newIds: string[] = [];
+    for (const orig of targets) {
+      const shiftedStart = Math.min(dur, orig.timeMs + delta);
+      if (shiftedStart >= dur && orig.timeMs < dur) continue;
+      const id = uid();
+      const copy: ChartNote = {
+        ...orig,
+        id,
+        timeMs: shiftedStart,
+        endTimeMs:
+          orig.endTimeMs !== undefined
+            ? Math.max(shiftedStart + 100, Math.min(dur, orig.endTimeMs + delta))
+            : undefined,
+        points: orig.points
+          ? orig.points.map((p) => ({
+              lane: p.lane,
+              timeMs: Math.max(0, Math.min(dur, p.timeMs + delta)),
+            }))
+          : undefined,
+      };
+      this.chart.notes.push(copy);
+      newIds.push(id);
+    }
+    this.selectedIds = new Set(newIds);
+    this.normalizeChart();
+    this.emit();
+    return newIds.length;
+  }
+
+  /**
    * Mirrors lanes horizontally (0 <-> 3, 1 <-> 2) for selected notes, or all notes if none selected.
    */
   mirrorLanes(): void {
@@ -422,6 +624,58 @@ export class EditorStateStore {
     }
     this.normalizeChart();
     this.emit();
+  }
+
+  /**
+   * Shifts lanes left (-1) or right (+1) for selected notes (or all notes if none selected).
+   * Preserves curved slide geometry when shifting against highway edges.
+   */
+  shiftLanes(deltaLane: -1 | 1): number {
+    if (this.chart.notes.length === 0) return 0;
+    const useAll = this.selectedIds.size === 0;
+    this.pushUndo();
+    let moved = 0;
+    for (const n of this.chart.notes) {
+      if (!useAll && !this.selectedIds.has(n.id)) continue;
+      if (n.type === 'slide' && n.points && n.points.length >= 2) {
+        const minL = Math.min(...n.points.map((p) => p.lane));
+        const maxL = Math.max(...n.points.map((p) => p.lane));
+        if (minL + deltaLane >= 0 && maxL + deltaLane <= 3) {
+          for (const p of n.points) p.lane = clampLane(p.lane + deltaLane);
+          n.lane = n.points[0].lane;
+          moved++;
+        }
+      } else {
+        const next = clampLane(n.lane + deltaLane);
+        if (next !== n.lane) {
+          n.lane = next;
+          moved++;
+        }
+      }
+    }
+    this.normalizeChart();
+    this.emit();
+    return moved;
+  }
+
+  /**
+   * Toggles the Cyan Special accent flag on selected Tap notes.
+   */
+  toggleSpecialSelected(): number {
+    const selectedTaps = this.chart.notes.filter(
+      (n) => this.selectedIds.has(n.id) && n.type === 'tap'
+    );
+    if (selectedTaps.length === 0) return 0;
+    const allSpecial = selectedTaps.every((n) => n.special === true);
+    const nextVal = !allSpecial;
+    this.pushUndo();
+    for (const n of this.chart.notes) {
+      if (this.selectedIds.has(n.id) && n.type === 'tap') {
+        n.special = nextVal;
+      }
+    }
+    this.emit();
+    return selectedTaps.length;
   }
 
   /**
@@ -457,7 +711,10 @@ export class EditorStateStore {
       if (!useAll && !this.selectedIds.has(n.id)) continue;
       n.timeMs = Math.max(0, Math.min(this.chart.durationMs, Math.round(n.timeMs + deltaMs)));
       if (n.endTimeMs !== undefined) {
-        n.endTimeMs = Math.max(n.timeMs + 100, Math.min(this.chart.durationMs, Math.round(n.endTimeMs + deltaMs)));
+        n.endTimeMs = Math.max(
+          n.timeMs + 100,
+          Math.min(this.chart.durationMs, Math.round(n.endTimeMs + deltaMs))
+        );
       }
       if (n.points) {
         for (const p of n.points) {
@@ -467,6 +724,61 @@ export class EditorStateStore {
     }
     this.normalizeChart();
     this.emit();
+  }
+
+  /**
+   * Finds notes that conflict/overlap on the same lane (within 35ms or inside an active Hold/Slide),
+   * which would cause missed/unhittable notes in Gameplay/Test 3D.
+   */
+  findConflictNoteIds(): Set<string> {
+    const conflicts = new Set<string>();
+    const laneBusyUntil = [-1000, -1000, -1000, -1000];
+    const laneOwner: Array<ChartNote | null> = [null, null, null, null];
+
+    for (const n of this.chart.notes) {
+      if (n.timeMs < laneBusyUntil[n.lane]) {
+        conflicts.add(n.id);
+        const owner = laneOwner[n.lane];
+        if (owner) conflicts.add(owner.id);
+      }
+      const endMs = n.endTimeMs ?? n.timeMs;
+      const busyEnd = n.type === 'tap' ? n.timeMs + 35 : endMs + 25;
+      if (busyEnd > laneBusyUntil[n.lane]) {
+        laneBusyUntil[n.lane] = busyEnd;
+        laneOwner[n.lane] = n;
+      }
+    }
+    return conflicts;
+  }
+
+  /**
+   * Removes conflicting same-lane overlapping notes cleanly in a single Undoable action.
+   * Returns the number of removed conflict notes.
+   */
+  cleanupOverlaps(): number {
+    const kept: ChartNote[] = [];
+    const laneBusyUntil = [-1000, -1000, -1000, -1000];
+    let removed = 0;
+
+    for (const n of this.chart.notes) {
+      if (n.timeMs < laneBusyUntil[n.lane]) {
+        removed++;
+        continue;
+      }
+      kept.push(n);
+      const endMs = n.endTimeMs ?? n.timeMs;
+      laneBusyUntil[n.lane] = n.type === 'tap' ? n.timeMs + 35 : endMs + 25;
+    }
+
+    if (removed === 0) return 0;
+    this.pushUndo();
+    this.chart.notes = kept;
+    for (const id of [...this.selectedIds]) {
+      if (!kept.some((n) => n.id === id)) this.selectedIds.delete(id);
+    }
+    this.normalizeChart();
+    this.emit();
+    return removed;
   }
 
   exportJson(): string {

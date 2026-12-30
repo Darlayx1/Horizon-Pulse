@@ -63,14 +63,81 @@ export function mirrorChartData(chart: ChartData): ChartData {
 }
 
 /**
- * Filters and chronologically sorts chart notes for a given start position (`startFromMs`).
- * Shared between `JudgmentEngine` and `NoteRenderer3D` so 3D Playtest never renders ghost notes
- * prior to `startFromMs` and preserves identical visual kind indexing.
+ * Filters, sanitizes, deduplicates IDs, and chronologically sorts chart notes for a given start
+ * position (`startFromMs`). Shared between `JudgmentEngine` and `NoteRenderer3D` so 3D Playtest
+ * never renders ghost notes prior to `startFromMs`, never suffers Map key collisions from duplicate
+ * note IDs, and preserves identical visual kind indexing.
  */
 export function filterChartNotesForStart(notes: readonly ChartNote[], startFromMs = 0): ChartNote[] {
-  return notes
-    .filter((n) => n.timeMs >= startFromMs - 20)
-    .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+  const seenIds = new Set<string>();
+  const sanitized: ChartNote[] = [];
+
+  for (let i = 0; i < notes.length; i++) {
+    const raw = notes[i];
+    if (!raw || !Number.isFinite(raw.timeMs)) continue;
+    const lane = Math.max(0, Math.min(3, Math.round(raw.lane))) as LaneIndex;
+    const baseTimeMs = Math.max(0, Math.round(raw.timeMs));
+
+    let id = typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : `note-${i}-${baseTimeMs}`;
+    if (seenIds.has(id)) {
+      let suffix = 2;
+      while (seenIds.has(`${id}#${suffix}`)) suffix++;
+      id = `${id}#${suffix}`;
+    }
+
+    if (raw.type === 'slide') {
+      const pts: SlidePoint[] =
+        raw.points && raw.points.length >= 2
+          ? raw.points
+              .map((p) => ({
+                timeMs: Math.max(0, Math.round(p.timeMs)),
+                lane: Math.max(0, Math.min(3, Math.round(p.lane))) as LaneIndex,
+              }))
+              .sort((a, b) => a.timeMs - b.timeMs)
+          : [
+              { timeMs: baseTimeMs, lane },
+              {
+                timeMs: Math.max(baseTimeMs + 120, Math.round(raw.endTimeMs ?? baseTimeMs + 500)),
+                lane,
+              },
+            ];
+      const slideStartMs = pts[0].timeMs;
+      const slideEndMs = Math.max(slideStartMs + 80, pts[pts.length - 1].timeMs);
+      pts[pts.length - 1] = { ...pts[pts.length - 1], timeMs: slideEndMs };
+      if (slideStartMs < startFromMs - 20) continue;
+      seenIds.add(id);
+      sanitized.push({
+        ...raw,
+        id,
+        lane: pts[0].lane,
+        timeMs: slideStartMs,
+        endTimeMs: slideEndMs,
+        points: pts,
+      });
+    } else if (raw.type === 'hold') {
+      if (baseTimeMs < startFromMs - 20) continue;
+      seenIds.add(id);
+      const endTimeMs = Math.max(baseTimeMs + 100, Math.round(raw.endTimeMs ?? baseTimeMs + 400));
+      sanitized.push({
+        ...raw,
+        id,
+        lane,
+        timeMs: baseTimeMs,
+        endTimeMs,
+      });
+    } else {
+      if (baseTimeMs < startFromMs - 20) continue;
+      seenIds.add(id);
+      sanitized.push({
+        ...raw,
+        id,
+        lane,
+        timeMs: baseTimeMs,
+      });
+    }
+  }
+
+  return sanitized.sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
 }
 
 interface ActiveHold {
@@ -271,6 +338,11 @@ export class JudgmentEngine {
 
   /**
    * Handle finger/key press on a lane at `songTimeMs` (O(1) amortized using `pendingCursor`).
+   * - Always selects the EARLIEST pending note inside the ±BAD timing window on the pressed lane,
+   *   preventing a closely following note from stealing input and causing an earlier note to MISS.
+   * - If no note is in-window on the primary lane and the touch landed near a lane seam
+   *   (`|laneFloat - adjLane| <= 0.68`), falls back gracefully to the adjacent lane so mobile
+   *   thumb hits on lane borders never phantom-miss.
    */
   handlePointerDown(
     pointerId: number,
@@ -280,25 +352,45 @@ export class JudgmentEngine {
   ): JudgmentEvent | null {
     this.advancePendingCursor();
 
-    let candidate: ChartNote | null = null;
-    let bestDelta = Infinity;
-    const len = this.notes.length;
+    const findEarliestOnLane = (targetLane: LaneIndex): { note: ChartNote; delta: number } | null => {
+      const len = this.notes.length;
+      for (let i = this.pendingCursor; i < len; i++) {
+        const n = this.notes[i];
+        const delta = songTimeMs - n.timeMs;
+        if (delta < -TIMING_WINDOWS.TAP.BAD) break; // sorted by timeMs -> no later note can be in window
+        if (n.lane !== targetLane) continue;
+        const st = this.visualStates.get(n.id);
+        if (!st || st.status !== 'pending') continue;
+        if (Math.abs(delta) <= TIMING_WINDOWS.TAP.BAD) {
+          return { note: n, delta };
+        }
+      }
+      return null;
+    };
 
-    for (let i = this.pendingCursor; i < len; i++) {
-      const n = this.notes[i];
-      const delta = songTimeMs - n.timeMs;
-      if (delta < -TIMING_WINDOWS.TAP.BAD) break; // sorted by timeMs -> no later note can be closer
-      if (n.lane !== lane) continue;
-      const st = this.visualStates.get(n.id);
-      if (!st || st.status !== 'pending') continue;
-      if (Math.abs(delta) <= TIMING_WINDOWS.TAP.BAD && Math.abs(delta) < Math.abs(bestDelta)) {
-        candidate = n;
-        bestDelta = delta;
+    let matched = findEarliestOnLane(lane);
+    let resolvedLane: LaneIndex = lane;
+
+    // Controlled border-seam forgiveness: only when primary lane has no in-window candidate
+    // AND touch is genuinely close to a neighbor lane border (never triggers on exact integer keys).
+    if (!matched && Number.isFinite(laneFloat)) {
+      const borderDelta = laneFloat - lane;
+      if (Math.abs(borderDelta) >= 0.32) {
+        const adj = (borderDelta > 0 ? lane + 1 : lane - 1) as number;
+        if (adj >= 0 && adj <= 3 && Math.abs(laneFloat - adj) <= 0.68) {
+          const adjMatch = findEarliestOnLane(adj as LaneIndex);
+          if (adjMatch) {
+            matched = adjMatch;
+            resolvedLane = adj as LaneIndex;
+          }
+        }
       }
     }
 
-    if (!candidate) return null;
+    if (!matched) return null;
 
+    const candidate = matched.note;
+    const bestDelta = matched.delta;
     const absD = Math.abs(bestDelta);
     const grade: JudgmentGrade =
       absD <= TIMING_WINDOWS.TAP.PERFECT
@@ -310,7 +402,12 @@ export class JudgmentEngine {
     if (candidate.type === 'tap') {
       this.visualStates.set(candidate.id, { status: 'done' });
       this.advancePendingCursor();
-      return this.recordJudgment(grade, bestDelta, lane, candidate, 'tap', songTimeMs);
+      return this.recordJudgment(grade, bestDelta, resolvedLane, candidate, 'tap', songTimeMs);
+    }
+
+    // Guard against browser pointerId reuse while a prior hold/slide is still bound to the same ID
+    if (this.pointerToActiveNote.has(pointerId)) {
+      this.handlePointerUp(pointerId, songTimeMs);
     }
 
     if (candidate.type === 'hold') {
@@ -319,7 +416,7 @@ export class JudgmentEngine {
       this.activeHolds.set(candidate.id, { note: candidate, pointerId, endTimeMs });
       this.pointerToActiveNote.set(pointerId, { kind: 'hold', noteId: candidate.id });
       this.advancePendingCursor();
-      return this.recordJudgment(grade, bestDelta, lane, candidate, 'hold-start', songTimeMs);
+      return this.recordJudgment(grade, bestDelta, resolvedLane, candidate, 'hold-start', songTimeMs);
     }
 
     if (candidate.type === 'slide') {
@@ -347,7 +444,7 @@ export class JudgmentEngine {
       });
       this.pointerToActiveNote.set(pointerId, { kind: 'slide', noteId: candidate.id });
       this.advancePendingCursor();
-      return this.recordJudgment(grade, bestDelta, lane, candidate, 'slide-start', songTimeMs);
+      return this.recordJudgment(grade, bestDelta, resolvedLane, candidate, 'slide-start', songTimeMs);
     }
 
     return null;

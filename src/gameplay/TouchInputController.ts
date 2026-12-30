@@ -53,6 +53,7 @@ export class TouchInputController {
 
   private marginRatio = 0.08;
   private keyToLane = new Map<string, LaneIndex>();
+  private resizeObserver: ResizeObserver | null = null;
 
   constructor(
     target: HTMLElement,
@@ -80,11 +81,19 @@ export class TouchInputController {
    */
   refreshLayout(): void {
     const rect = this.target.getBoundingClientRect();
-    this.cachedRectLeft = rect.left;
-    this.cachedRectWidth = Math.max(1, rect.width);
+    if (rect.width > 10) {
+      this.cachedRectLeft = rect.left;
+      this.cachedRectWidth = rect.width;
+    }
     const bounds = this.cb.getHighwayBounds();
-    this.cachedLeftNorm = bounds.leftNorm;
-    this.cachedRightNorm = bounds.rightNorm;
+    if (
+      Number.isFinite(bounds.leftNorm) &&
+      Number.isFinite(bounds.rightNorm) &&
+      bounds.rightNorm - bounds.leftNorm >= 0.15
+    ) {
+      this.cachedLeftNorm = bounds.leftNorm;
+      this.cachedRightNorm = bounds.rightNorm;
+    }
   }
 
   attach(): void {
@@ -100,6 +109,11 @@ export class TouchInputController {
     window.addEventListener('resize', this.handleViewportResize);
     window.addEventListener('orientationchange', this.handleViewportResize);
     window.addEventListener('blur', this.handleWindowBlur);
+    window.visualViewport?.addEventListener('resize', this.handleViewportResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.refreshLayout());
+      this.resizeObserver.observe(this.target);
+    }
   }
 
   detach(): void {
@@ -114,6 +128,9 @@ export class TouchInputController {
     window.removeEventListener('resize', this.handleViewportResize);
     window.removeEventListener('orientationchange', this.handleViewportResize);
     window.removeEventListener('blur', this.handleWindowBlur);
+    window.visualViewport?.removeEventListener('resize', this.handleViewportResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.releaseAllInputs(false);
   }
 
@@ -148,13 +165,22 @@ export class TouchInputController {
   };
 
   /**
+   * Returns the configured outer thumb capture margin in normalized viewport X units.
+   */
+  getOuterMarginNorm(): number {
+    const span = Math.max(0.2, this.cachedRightNorm - this.cachedLeftNorm);
+    return span * this.marginRatio;
+  }
+
+  /**
    * Pure arithmetic mapping from clientX to lane (0..3) — 0 DOM reads, 0 allocations!
+   * Locks all 3 inner lane dividers (L0|L1 at 25%, L1|L2 at 50%, L2|L3 at 75%) 1:1 to the
+   * 3D-projected highway width while outer thumb margins capture L0/L3 cleanly beyond the rails.
    */
   mapClientXToLane(clientX: number): { lane: LaneIndex; laneFloat: number } {
     const normX = (clientX - this.cachedRectLeft) / this.cachedRectWidth;
     const span = Math.max(0.2, this.cachedRightNorm - this.cachedLeftNorm);
-    const pad = span * this.marginRatio;
-    const t = (normX - (this.cachedLeftNorm - pad)) / (span + pad * 2);
+    const t = (normX - this.cachedLeftNorm) / span;
     const raw = t * 4 - 0.5;
     const laneFloat = Math.max(0, Math.min(3, raw));
     const lane = Math.max(0, Math.min(3, Math.round(laneFloat))) as LaneIndex;
